@@ -9,7 +9,7 @@ import {
 	UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Editor, matchesKey, ProcessTerminal, Text, TuiMainScreen } from "@earendil-works/pi-tui";
-import { AssistantEntry, createAgent, type EntryRecord, UserEntry } from "../../package/index.ts";
+import { AssistantEntry, createAgent, type EntryRecord, UserEntry } from "../../packages/mason-core/index.ts";
 
 initTheme();
 const { agent, settings } = await createAgent({

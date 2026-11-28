@@ -1,6 +1,16 @@
 {
-	"name": "mason",
-	"private": true,
+	"name": "mason-core",
+	"version": "0.1.0",
+	"files": [
+		"dist",
+		"index.ts",
+		"src",
+		"tsconfig.json",
+		"tsconfig.build.json"
+	],
+	"publishConfig": {
+		"registry": "https://registry.npmjs.org/"
+	},
 	"description": "A simple interface over pi-durable for creating agents",
 	"repository": {
 		"type": "git",
@@ -9,12 +19,20 @@
 	"homepage": "https://github.com/Necto-AI/mason#readme",
 	"license": "AGPL-3.0-only",
 	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
 	"scripts": {
-		"tui": "node --experimental-strip-types examples/tui/main.ts",
-		"check": "node --experimental-strip-types scripts/check.ts",
-		"test": "node --experimental-strip-types --test \"package/test/*.test.ts\"",
+		"build": "tsc -p tsconfig.build.json",
+		"prepack": "npm run build && cp ../../LICENSE ../../NOTICE dist/",
+		"tui": "node --experimental-strip-types ../../examples/tui/main.mts",
+		"check": "node --experimental-strip-types ../../scripts/check.mts",
+		"test": "node --experimental-strip-types --test \"test/*.test.ts\"",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
-		"lint": "BIOME_BINARY=\"$PWD/node_modules/@biomejs/cli-linux-x64-musl/biome\" biome check ."
+		"lint": "BIOME_BINARY=\"$PWD/node_modules/@biomejs/cli-linux-x64-musl/biome\" biome check . ../../examples ../../scripts"
 	},
 	"engines": {
 		"node": ">=26.4.0"

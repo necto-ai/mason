@@ -3,13 +3,13 @@
 What mason did on `main`, and where the rebuild stands. One row per feature, grouped by the part of the system that
 owns it. The status column is the only thing that changes as we go.
 
-- **in example**: `examples/tui/main.ts` does it today, through `package/index.ts`
+- **in example**: `examples/tui/main.mts` does it today, through `packages/mason-core/index.ts`
 - **part**: the example does a slice of it, the rest is missing
 - **no**: not in the example yet
 
 ## Where it stands
 
-`package/index.ts` is the interface: one agent, one conversation, one turn. `examples/tui/main.ts` is a complete agent
+`packages/mason-core/index.ts` is the interface: one agent, one conversation, one turn. `examples/tui/main.mts` is a complete agent
 with a terminal in front of it, and imports the package and nothing of `src/`.
 
 | It does | With |
@@ -34,14 +34,14 @@ integration, a projection, a CLI, or a turn that starts without someone typing.
 | Feature | What it does | On `main` | Now |
 |---|---|---|---|
 | Durable conversation | the transcript is the truth; a restart resumes from the log, not memory | `src/server/runtime.ts` | in example |
-| Execution split | model and harness here, file tools on the tool machine, `agent/` mounted only there | `src/server/env.ts` | part: `package/src/device.ts`, local daemon, same host, nothing mounted |
-| Providers and keys | the catalog mason writes (provider, endpoint, models) and the credential each provider is called with | `src/server/provider.ts`, `runtime.ts` | part: `package/src/settings.ts`, `package/src/models.ts`, pi's `auth.json` |
-| System prompt | `section(key, render)` in reading order, rendered from the tool machine, byte-identical twice | `src/server/prompt.ts` | part: `package/src/prompt.ts`, 4 of 11 sections (soul, tone, cwd, memory) |
+| Execution split | model and harness here, file tools on the tool machine, `agent/` mounted only there | `src/server/env.ts` | part: `packages/mason-core/src/device.ts`, local daemon, same host, nothing mounted |
+| Providers and keys | the catalog mason writes (provider, endpoint, models) and the credential each provider is called with | `src/server/provider.ts`, `runtime.ts` | part: `packages/mason-core/src/settings.ts`, `packages/mason-core/src/models.ts`, pi's `auth.json` |
+| System prompt | `section(key, render)` in reading order, rendered from the tool machine, byte-identical twice | `src/server/prompt.ts` | part: `packages/mason-core/src/prompt.ts`, 4 of 11 sections (soul, tone, cwd, memory) |
 | Boot extensions | the base set installed at boot: delivery, skills, subagent, codemode, mcp | `src/server/runtime.ts` | part: `CodingTools`, the three memory reads and `tool_search` |
 | Roles | two models, `main` and `subagent`, thinking level refused at boot when the catalog lacks it | `src/server/common.ts` | no: one model |
 | Turn limits | bytes on the socket and turns per sender, so a fire cannot spend without a bound | `src/server/limits.ts` | no |
 | Run supervisor | re-arms an input the provider outage left unanswered, after pi-ai's own retries | `src/server/run-retry.ts` | no |
-| Wake-ups | a routine's schedule, an integration event, or a retry starts a turn with nobody typing | `src/server/hooks.ts`, `schedule.ts` | part: `examples/events/main.ts`, durable service-event steers; no routines or turn retry |
+| Wake-ups | a routine's schedule, an integration event, or a retry starts a turn with nobody typing | `src/server/hooks.ts`, `schedule.ts` | part: `examples/events/main.mts`, durable service-event steers; no routines or turn retry |
 | Admission and controls | where a submission waits, and `stop`/`compact`/`clear`/`status` as durable commands | `src/server/admission.ts`, `commands.ts` | no |
 | Write lease | one write-capable child at a time on one checkout, refused rather than queued | `src/server/lease.ts` | no |
 | Event log | every accepted event and its decision, whether or not it woke anything | `src/server/events-log.ts` | part: passive entries in a separate journal in `agent.sqlite`; no connector |
@@ -52,11 +52,11 @@ integration, a projection, a CLI, or a turn that starts without someone typing.
 
 | Feature | What it does | On `main` | Now |
 |---|---|---|---|
-| Home layout | `agent/` (profile, log, skills, workspace) and `service/` (soul, settings, data, integrations) | `src/server/house.ts` | part: `package/src/home.ts`, agent/ and service/; no integrations, no git |
-| Memory files | the profile, skill manifests and dated logs in `agent/`, rendered in one capped `memory` section | no | part: `package/src/memory.ts` and `package/src/agent-files.ts`, files, section, reads and the fence; no reviewer |
+| Home layout | `agent/` (profile, log, skills, workspace) and `service/` (soul, settings, data, integrations) | `src/server/house.ts` | part: `packages/mason-core/src/home.ts`, agent/ and service/; no integrations, no git |
+| Memory files | the profile, skill manifests and dated logs in `agent/`, rendered in one capped `memory` section | no | part: `packages/mason-core/src/memory.ts` and `packages/mason-core/src/agent-files.ts`, files, section, reads and the fence; no reviewer |
 | Root and common store | `MASON_ROOT` with `common/` and one bot directory, one bot per environment | `src/server/root.ts`, `common.ts` | part: `MASON_HOME` only |
 | The agent's files are git | `agent/` is a repository, so a fact is a file the person can read and revert | `src/server/house.ts` | no: not while the home is unmounted |
-| Skills | `SKILL.md` directories, shipped and personal, indexed in the prompt by path only | `src/server/extensions/skills.ts` | part: `package/src/memory.ts` and `package/src/agent-files.ts`, discovery, rules, index and `memory_read`; no shipped skills |
+| Skills | `SKILL.md` directories, shipped and personal, indexed in the prompt by path only | `src/server/extensions/skills.ts` | part: `packages/mason-core/src/memory.ts` and `packages/mason-core/src/agent-files.ts`, discovery, rules, index and `memory_read`; no shipped skills |
 | Resident reads | read `agent/` through the execution environment, not `node:fs`, so the prompt shows the bytes the agent wrote | `src/server/resident.ts` | no |
 | First run and day-2 | `init` (one real completion before writing), `new`, `status` | `scripts/init.ts`, `new.ts`, `status.ts` | no |
 | Doctor | read-only checks over the home, one repair command per failure | `src/server/doctor.ts` | no |
@@ -100,14 +100,14 @@ integration, a projection, a CLI, or a turn that starts without someone typing.
 One feature at a time, in this order, and the example stays runnable after every step:
 
 0. take the next row from this file
-1. implement it in `examples/tui/main.ts`, working, run it
+1. implement it in `examples/tui/main.mts`, working, run it
 2. name the core: the part of that feature that never varies between uses
 3. name the inputs: what does vary, and therefore belongs in the interface
-4. move the core into `package/` or `src/`, and have the example adopt it through the package in the same commit; tick
+4. move the core into `packages/mason-core/` or `src/`, and have the example adopt it through the package in the same commit; tick
    the row
 
 The example is the demonstration, not a legacy caller: it is rewritten at every step to use the newest module, so reading
-`examples/tui/main.ts` shows the whole system as it stands, and the recipe stays under 100 lines or the interface is not
+`examples/tui/main.mts` shows the whole system as it stands, and the recipe stays under 100 lines or the interface is not
 simple enough. A module the example does not call yet is a module with no working example.
 
 Step 3 is the only place a design decision happens. If nothing varies, there is no module yet: the code stays in the
