@@ -1,0 +1,38 @@
+name: Publish mason-core
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.4'
+          registry-url: https://registry.npmjs.org/
+          package-manager-cache: false
+      - name: Verify release tag
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || { echo 'Release commit must be on main' >&2; exit 1; }
+          version=$(node -p "require('./packages/mason-core/package.json').version")
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ || "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Expected a stable release tag matching package version $version" >&2
+            exit 1
+          fi
+      - run: npm ci
+        working-directory: packages/mason-core
+      - run: npm test
+        working-directory: packages/mason-core
+      - run: npm publish --access public
+        working-directory: packages/mason-core

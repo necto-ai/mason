@@ -1,19 +1,33 @@
 {
-	"name": "mason",
-	"version": "0.0.0",
-	"private": true,
+	"name": "mason-core",
+	"version": "0.2.0",
+	"files": [
+		"dist",
+		"index.ts",
+		"src",
+		"tsconfig.json",
+		"tsconfig.build.json"
+	],
+	"publishConfig": {
+		"registry": "https://registry.npmjs.org/"
+	},
 	"description": "A simple interface over pi-durable for creating agents",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/Necto-AI/mason.git"
+		"url": "git+https://github.com/necto-ai/mason.git"
 	},
 	"homepage": "https://github.com/Necto-AI/mason#readme",
 	"license": "AGPL-3.0-only",
 	"type": "module",
 	"exports": {
-		".": "./index.ts"
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
 	},
 	"scripts": {
+		"build": "tsc -p tsconfig.build.json",
+		"prepack": "npm run build && cp ../../LICENSE dist/",
 		"tui": "node --experimental-strip-types ../../examples/tui/main.mts",
 		"check": "node --experimental-strip-types ../../scripts/check.mts",
 		"test": "node --experimental-strip-types --test \"test/*.test.ts\"",

@@ -43,5 +43,6 @@ Measure with `wc -l packages/mason-core/index.ts packages/mason-core/src/*.ts ex
   now". When a row's old shape is wrong for the new design, re-derive it and say so.
 - Keep the checks green: `npm test --prefix packages/mason-core`, `npm run check --prefix packages/mason-core`, `npm run typecheck --prefix packages/mason-core`, `npm run lint --prefix packages/mason-core`. `npm run tui --prefix packages/mason-core` is the
   interactive surface and is run by hand.
+- Release `mason-core` by merging the version bump in `packages/mason-core/package.json` and its lockfile to `main`, then pushing a matching `vX.Y.Z` tag on that commit. [`publish.yml`](.github/workflows/publish.yml) checks the tag and `main` ancestry, runs tests, and publishes to public npm (not GitHub Packages). Configure npm Trusted Publishing for `necto-ai/mason`, workflow `publish.yml`, with direct `npm publish` allowed before pushing the first release tag.
 - Never commit credentials, personal data, home directories, transcripts or logs.
 - Never run `git clean -fdx`: the ignored files in this repository include other checkouts.

@@ -29,3 +29,5 @@ jobs:
       - run: npm run typecheck --prefix packages/mason-core
       - run: npm run lint --prefix packages/mason-core
       - run: npm run check --prefix packages/mason-core
+      - run: npm pack --dry-run
+        working-directory: packages/mason-core
