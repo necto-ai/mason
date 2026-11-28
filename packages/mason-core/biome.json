@@ -1,15 +1,13 @@
 {
 	"$schema": "https://biomejs.dev/schemas/2.3.5/schema.json",
 	"vcs": {
-		"enabled": true,
-		"clientKind": "git",
-		"useIgnoreFile": true
+		"enabled": false
 	},
 	"files": {
 		"includes": [
-			"package/**",
-			"scripts/**",
-			"examples/**",
+			"**/*",
+			"../../scripts/**",
+			"../../examples/**",
 			"!vendor",
 			"!node_modules",
 			"!.worktrees",

@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { AssistantEntry, createAgent, ToolResultEntry } from "../package/index.ts";
+import { AssistantEntry, createAgent, ToolResultEntry } from "../packages/mason-core/index.ts";
 
 const home = await mkdtemp(join(tmpdir(), "mason-check-"));
 const { agent } = await createAgent({

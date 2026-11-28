@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { contentText } from "@earendil-works/pi-ai";
-import { AssistantEntry, createAgent } from "../../package/index.ts";
+import { AssistantEntry, createAgent } from "../../packages/mason-core/index.ts";
 
 const { MASON_HOME, MASON_EVENT_FEED } = process.env;
 if (!MASON_HOME || !MASON_EVENT_FEED) throw new Error("Set MASON_HOME and MASON_EVENT_FEED");

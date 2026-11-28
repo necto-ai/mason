@@ -21,7 +21,11 @@ jobs:
         with:
           node-version: '26.4'
           cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run check
+          cache-dependency-path: packages/mason-core/package-lock.json
+      - run: npm ci --prefix packages/mason-core
+      # Node resolves imports in the root examples and scripts from their own location.
+      - run: ln -s packages/mason-core/node_modules node_modules
+      - run: npm test --prefix packages/mason-core
+      - run: npm run typecheck --prefix packages/mason-core
+      - run: npm run lint --prefix packages/mason-core
+      - run: npm run check --prefix packages/mason-core
