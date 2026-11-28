@@ -72,7 +72,7 @@ change belongs in the package.
 
 ## Making a change
 
-Take a row from [FEATURES.md](FEATURES.md).
+Pick an issue from the [Mason project board](https://github.com/orgs/necto-ai/projects/1).
 
 1. implement it in `examples/tui/main.mts`, working, and run it;
 2. make it robust — failure modes, a second run, a crash mid-turn, and something that pins it;

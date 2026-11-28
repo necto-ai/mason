@@ -36,8 +36,7 @@ Measure with `wc -l packages/mason-core/index.ts packages/mason-core/src/*.ts ex
 
 ## Working rules
 
-- `FEATURES.md` is the plan: one row per feature, most of them `no`. Work goes one row at a time, and the example stays
-  runnable after every step.
+- Work through the [Mason project board](https://github.com/orgs/necto-ai/projects/1) one issue at a time. Keep the example runnable after every step.
 - Implement in the example first, working and run. Make it robust. Only then generalize into the package or a module, in
   the same commit that has the example adopt it.
 - There is no v0.1 in this branch and nothing is carried for it: no compatibility shims, no legacy paths, no "kept for
