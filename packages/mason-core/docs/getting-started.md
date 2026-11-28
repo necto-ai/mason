@@ -72,8 +72,8 @@ Don't commit credentials, homes, or transcripts. Live providers receive conversa
 
 ## Embed Mason
 
-Import `createAgent` from the checkout's [package entry point](../index.ts). The package is private; there is no
-published install or connector required for these examples.
+For your own project, run `npm install mason-core` and import `createAgent` from `mason-core`.
+The examples in this checkout use the [source entry point](../index.ts) and don't need a connector.
 
 1. Open with `const { agent, settings } = await createAgent({ home })`. If you omit `home`, the package uses
    `~/.mason/<name>` (`name` defaults to `mason`); only the examples read `MASON_HOME`. Pass `soul` to seed a new
