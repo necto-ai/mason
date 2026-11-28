@@ -91,6 +91,9 @@ published install or connector required for these examples.
    underlying view and watch types.
 4. Call `await agent.close()` on shutdown, or in a `finally` block for a one-shot caller.
 
+Mason automatically revises memory as context fills and compacts when needed. Set `revise: false` to disable
+only automatic revision. Call `agent.revise()` or `agent.compact()` to admit either task independently.
+
 To add startup extensions, pass `extensions` to `createAgent`. The [service-event example](../../../examples/events/main.mts)
 shows a source that emits bounded events and a `classifyEvent` callback that selects `wake` or `logOnly`.
 Receipts and decisions are available separately via `agent.eventJournal`. An omitted, failed, or timed-out classifier
