@@ -15,9 +15,11 @@ import {
 	type LiveState,
 	MemoryStorage,
 	type Submission,
+	type TaskId,
 	type UsageState,
 	type WatchHandle,
 } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
@@ -25,8 +27,15 @@ import { memoryTools } from "./src/agent-files.ts";
 import { localDevice } from "./src/device.ts";
 import { type ClassifyEvent, type MasonExtension, startEvents } from "./src/events.ts";
 import { ensureHome, home as homePaths } from "./src/home.ts";
+import {
+	automaticMaintenance,
+	type MaintenanceOptions,
+	maintenanceLimits,
+	maintenancePolicy,
+} from "./src/maintenance.ts";
 import { connectModels, ensureCatalog, type FauxStep, fauxModels } from "./src/models.ts";
 import { DEFAULT_SOUL, promptExtension } from "./src/prompt.ts";
+import { revision } from "./src/revision.ts";
 import { readSettings, type Settings } from "./src/settings.ts";
 import { declareTools } from "./src/tools.ts";
 
@@ -52,6 +61,11 @@ export interface AgentOptions {
 	readonly name?: string;
 	readonly soul?: string;
 	readonly faux?: boolean | readonly FauxStep[];
+	/** Disable automatic revision without disabling compaction. */
+	readonly revise?: boolean;
+	/** Maximum model turns per revision. Defaults to 20. */
+	readonly revisionMaxTurns?: number;
+	readonly maintenance?: MaintenanceOptions;
 	readonly storage?: "sqlite" | "memory";
 	readonly extensions?: readonly MasonExtension[];
 	readonly classifyEvent?: ClassifyEvent;
@@ -72,11 +86,17 @@ export interface Agent {
 	/** Admit input without waiting: steer at the next tool or final boundary, or follow up after the run. */
 	submit(text: string, mode: "followUp" | "steer", context?: Context): Promise<Submission>;
 	entries(limit?: number, context?: Context): Promise<readonly EntryRecord[]>;
+	compact(context?: Context): Promise<TaskId>;
+	revise(context?: Context): Promise<TaskId>;
 	watch(context?: Context): Promise<WatchHandle<AgentView>>;
 	close(context?: Context): Promise<void>;
 }
 
 export async function createAgent(options: AgentOptions = {}): Promise<{ agent: Agent; settings: Settings }> {
+	const limits = maintenanceLimits(options.maintenance);
+	const revisionMaxTurns = options.revisionMaxTurns === undefined ? 20 : options.revisionMaxTurns;
+	if (!Number.isSafeInteger(revisionMaxTurns) || revisionMaxTurns < 1)
+		throw new RangeError("revisionMaxTurns must be a positive integer");
 	const paths = homePaths(options.home ?? join(homedir(), ".mason", options.name ?? "mason"));
 	await ensureHome(paths, options.soul ?? DEFAULT_SOUL);
 	await ensureCatalog(paths);
@@ -92,28 +112,37 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		new Set(sources.map(({ name }) => name)).size !== sources.length
 	)
 		throw new TypeError("Service source names must be unique and use lowercase letters, numbers, or ._-");
+	const model = models.getModel(ref.provider, ref.modelId);
+	if (!model || !Number.isSafeInteger(model.contextWindow) || model.contextWindow <= 0)
+		throw new RangeError("The configured model must declare a positive context window");
+	const { softTokens, compaction } = maintenancePolicy(limits, model.contextWindow);
 	const registry = createRegistry();
-	for (const extension of declareTools([
-		CodingTools,
-		defineExtension({ name: "memory", tools: memoryTools({ home: paths, write: false }) }),
-		createToolSearchExtension(),
-		...(options.extensions ?? []),
-	])) {
-		registry.install(extension);
-	}
-	registry.install(promptExtension(paths));
+	const reviser = revision(paths, registry, revisionMaxTurns);
+	const extensions = [
+		...declareTools([
+			CodingTools,
+			defineExtension({ name: "memory", tools: memoryTools({ home: paths, write: false }) }),
+			createToolSearchExtension(),
+			...(options.extensions ?? []),
+		]),
+		promptExtension(paths),
+		reviser.extension,
+		automaticMaintenance(() => ({ root, harness }), options.revise === false ? undefined : reviser.task, softTokens),
+	];
+	for (const extension of extensions) registry.install(extension);
 	const device = localDevice(paths.workspaceDir);
 	const storage =
 		options.storage === "memory"
 			? new MemoryStorage()
 			: await openNodeSqliteStorage(join(paths.dataDir, "agent.sqlite"));
 
-	const harness = await Harness.open(
+	const harness: Harness = await Harness.open(
 		storage,
 		{
 			models,
 			registry,
-			env: async () => device.env,
+			env: async ({ cwd }) => (cwd === paths.agentDir ? new NodeExecutionEnv({ cwd }) : device.env),
+			settings: { extensions, compaction },
 			onReport: (report) => {
 				const message = report.error instanceof Error ? report.error.message : String(report.error);
 				console.error(`mason: ${report.kind}: ${message}`);
@@ -138,6 +167,15 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		},
 		async entries(limit = 50, context = BACKGROUND_CONTEXT) {
 			return (await root.entries({ order: "ascending" }, limit, undefined, context)).items;
+		},
+		compact(context = BACKGROUND_CONTEXT) {
+			return root.compact(undefined, context);
+		},
+		revise(context = BACKGROUND_CONTEXT) {
+			return root.commit(
+				(tx) => tx.createTask(reviser.task, null, { ownership: { kind: "conversation" } }),
+				context,
+			);
 		},
 		watch(context = BACKGROUND_CONTEXT) {
 			return root.watch(context);

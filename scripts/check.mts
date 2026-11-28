@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -7,7 +7,14 @@ import { AssistantEntry, createAgent, ToolResultEntry } from "../packages/mason-
 const home = await mkdtemp(join(tmpdir(), "mason-check-"));
 const { agent } = await createAgent({
 	home,
-	faux: [{ call: "memory_read", arguments: { path: "profile.md" } }, "I read the profile."],
+	faux: [
+		...Array.from({ length: 5 }, () => ({ call: "memory_read", arguments: { path: "profile.md" } })),
+		"I read the profile.",
+		{ call: "memory_read", arguments: { path: "profile.md" } },
+		{ call: "memory_write", arguments: { path: "profile.md", content: "They build boats with oak keels.\n" } },
+		"I updated the profile.",
+		"The person builds boats.",
+	],
 	storage: "memory",
 });
 try {
@@ -24,6 +31,28 @@ try {
 	if (read === undefined || !JSON.stringify(read).includes("They are a boat builder.")) {
 		throw new Error("memory_read did not run");
 	}
+	await agent.conversation.submit(
+		{
+			type: "write",
+			entry: { kind: "check.padding", model: [{ role: "user", content: "padding ".repeat(15_000), timestamp: 1 }] },
+		},
+		context,
+	);
+	await agent.revise(context);
+	await agent.conversation.waitForIdle(context);
+	await agent.compact(context);
+	await agent.conversation.waitForIdle(context);
+	const compacted = await agent.entries();
+	const revision = compacted.find((entry) => entry.kind === "mason.revision");
+	if (
+		revision === undefined ||
+		!JSON.stringify(revision.data).includes('"outcome":"revised"') ||
+		!compacted.some((entry) => entry.kind === "pi.compaction" && entry.id > revision.id) ||
+		!(await readFile(join(home, "agent", "profile.md"), "utf8")).includes("oak keels")
+	) {
+		throw new Error("revision or compaction did not complete");
+	}
+	console.log("revision: wrote profile.md; compaction: summarized the transcript");
 } finally {
 	await agent.close();
 	await rm(home, { recursive: true, force: true });

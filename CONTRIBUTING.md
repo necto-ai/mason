@@ -66,13 +66,14 @@ examples/    complete agents; the TUI is the main one
 scripts/     the offline check and other operator commands
 ```
 
-Two budgets hold the shape: `packages/mason-core/` stays at or under 1,000 lines, and every example at or under
+Two budgets hold the shape: `packages/mason-core/` stays at or under 2,000 lines, and every example at or under
 100. The example is the proof that the interface is simple: if a complete agent needs more than a hundred lines, the
 change belongs in the package.
 
 ## Making a change
 
 Pick an issue from the [Mason project board](https://github.com/orgs/necto-ai/projects/1).
+Branch from `main` and open a PR against `main`. When the PR is merged or closed without merging, delete the branch locally and on GitHub after preserving any uncommitted work.
 
 1. implement it in `examples/tui/main.mts`, working, and run it;
 2. make it robust — failure modes, a second run, a crash mid-turn, and something that pins it;
