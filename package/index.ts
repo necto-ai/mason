@@ -27,7 +27,12 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { memoryTools } from "./src/agent-files.ts";
 import { localDevice } from "./src/device.ts";
 import { ensureHome, home as homePaths } from "./src/home.ts";
-import { automaticMaintenance } from "./src/maintenance.ts";
+import {
+	automaticMaintenance,
+	type MaintenanceOptions,
+	maintenanceLimits,
+	maintenancePolicy,
+} from "./src/maintenance.ts";
 import { connectModels, ensureCatalog, type FauxStep, fauxModels } from "./src/models.ts";
 import { DEFAULT_SOUL, promptExtension } from "./src/prompt.ts";
 import { revision } from "./src/revision.ts";
@@ -64,6 +69,8 @@ export interface AgentOptions {
 	readonly revise?: boolean;
 	/** Maximum model turns per memory revision. Defaults to 20. */
 	readonly revisionMaxTurns?: number;
+	/** Override context maintenance thresholds or the recent context kept by compaction. */
+	readonly maintenance?: MaintenanceOptions;
 	/** Keep the log in memory instead of a sqlite file. */
 	readonly storage?: "sqlite" | "memory";
 }
@@ -93,6 +100,7 @@ export interface Agent {
 }
 
 export async function createAgent(options: AgentOptions = {}): Promise<{ agent: Agent; settings: Settings }> {
+	const limits = maintenanceLimits(options.maintenance);
 	const revisionMaxTurns = options.revisionMaxTurns === undefined ? 20 : options.revisionMaxTurns;
 	if (!Number.isSafeInteger(revisionMaxTurns) || revisionMaxTurns < 1)
 		throw new RangeError("revisionMaxTurns must be a positive integer");
@@ -105,6 +113,10 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		options.faux === undefined || options.faux === false
 			? await connectModels(settings, paths)
 			: fauxModels(options.faux === true ? undefined : options.faux);
+	const model = models.getModel(ref.provider, ref.modelId);
+	if (!model || !Number.isSafeInteger(model.contextWindow) || model.contextWindow <= 0)
+		throw new RangeError("The configured model must declare a positive context window");
+	const { softTokens, compaction } = maintenancePolicy(limits, model.contextWindow);
 	const registry = createRegistry();
 	const reviser = revision(paths, registry, revisionMaxTurns);
 	const extensions = [
@@ -115,7 +127,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		]),
 		promptExtension(paths),
 		reviser.extension,
-		automaticMaintenance(() => ({ root, harness }), options.revise === false ? undefined : reviser.task),
+		automaticMaintenance(() => ({ root, harness }), options.revise === false ? undefined : reviser.task, softTokens),
 	];
 	for (const extension of extensions) registry.install(extension);
 	const device = localDevice(paths.workspaceDir);
@@ -130,7 +142,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			models,
 			registry,
 			env: async ({ cwd }) => (cwd === paths.agentDir ? new NodeExecutionEnv({ cwd }) : device.env),
-			settings: { extensions, compaction: { backgroundTokens: 0 } },
+			settings: { extensions, compaction },
 			onReport: (report) => {
 				const message = report.error instanceof Error ? report.error.message : String(report.error);
 				console.error(`mason: ${report.kind}: ${message}`);

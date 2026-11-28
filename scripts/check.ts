@@ -34,7 +34,7 @@ try {
 	await agent.conversation.submit(
 		{
 			type: "write",
-			entry: { kind: "check.padding", model: [{ role: "user", content: "padding ".repeat(9_500), timestamp: 1 }] },
+			entry: { kind: "check.padding", model: [{ role: "user", content: "padding ".repeat(15_000), timestamp: 1 }] },
 		},
 		context,
 	);

@@ -24,7 +24,7 @@ with a terminal in front of it, and imports the package and nothing of `src/`.
 | admits input | `agent.submit(text, "followUp")` or `"steer"` returns a durable `Submission`. Follow-ups wait for the run to finish; steers can also enter after tools |
 | shows the result | `agent.watch()` supplies the transcript window and all mounted pi-durable documents, including live run, inbox, and usage, in one view |
 | reports failures | `onReport` to stderr, one line |
-| revises memory | `agent.revise()` runs an isolated memory revision when there are five tool results; `agent.compact()` summarizes independently. The automatic context threshold runs revision first, then compaction. |
+| revises memory | `agent.revise()` runs an isolated memory revision when there are five tool results; `agent.compact()` summarizes independently. At 250k used or 32k left, the settled run revises then compacts. At 300k used or 16k left, pi-durable compacts before the next model request. Compaction targets retaining 20k recent tokens; `AgentOptions.maintenance` overrides the defaults. |
 | checks itself offline | `npm run check`: faux provider, temp home, completed turn, memory revision that writes `profile.md`, and compaction |
 
 What it does not have: a second role or a runtime model switch, a schedule, a server, a connector, an integration,

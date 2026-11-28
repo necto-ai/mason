@@ -7,6 +7,7 @@ import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { CompactionEntry, type TaskId } from "@earendil-works/pi-durable";
 import { type Agent, createAgent, type FauxStep, SystemEntry, ToolResultEntry, UserEntry } from "../index.ts";
+import { maintenanceLimits, maintenancePolicy } from "../src/maintenance.ts";
 
 const profile = "Their boats have an oak keel.\n";
 const skill = "---\nname: caulk\ndescription: Caulking the hull\n---\nUse oakum.\n";
@@ -42,7 +43,10 @@ async function pad(agent: Agent) {
 	await agent.conversation.submit(
 		{
 			type: "write",
-			entry: { kind: "fixture.padding", model: [{ role: "user", content: "padding ".repeat(9_500), timestamp: 1 }] },
+			entry: {
+				kind: "fixture.padding",
+				model: [{ role: "user", content: "padding ".repeat(15_000), timestamp: 1 }],
+			},
 		},
 		context,
 	);
@@ -128,6 +132,25 @@ test("manual revision preserves the round boundary and refreshes memory without 
 	const view = await agent.conversation.context(context);
 	assert.deepEqual(view.contributions[view.entries.findIndex((e) => e.id === revision.id)] ?? [], []);
 	assert.doesNotMatch(JSON.stringify(view.messages), /finding number 1|revision done/);
+});
+
+test("maintenance uses the earlier of the usage cap and remaining context limits", () => {
+	const limits = maintenanceLimits();
+	for (const [window, soft, hard] of [
+		[128_000, 96_000, 112_000],
+		[1_000_000, 250_000, 300_000],
+	]) {
+		const { softTokens, compaction } = maintenancePolicy(limits, window!);
+		assert.equal(softTokens, soft);
+		assert.equal(window! - compaction.reserveTokens, hard);
+		assert.equal(compaction.keepRecentTokens, 20_000);
+	}
+	assert.equal(
+		maintenancePolicy(maintenanceLimits({ keepRecentTokens: 10_000 }), 128_000).compaction.keepRecentTokens,
+		10_000,
+	);
+	assert.throws(() => maintenanceLimits({ hardUsedTokens: 100_000 }), /Soft maintenance limits/);
+	assert.throws(() => maintenanceLimits({ keepRecentTokens: 0 }), /positive integer/);
 });
 
 test("revisionMaxTurns rejects invalid limits", async () => {
@@ -363,6 +386,28 @@ test("cancelling revision stops its child without consuming the boundary", { tim
 	}
 });
 
+test("absolute hard cap compacts before the next model request", { timeout: 15_000 }, async (t) => {
+	const { agent: seeded, home } = await fixture(t, ["seed answer"], true, "sqlite");
+	await finishFollowUp(seeded, "Remember the initial turn");
+	await pad(seeded);
+	await seeded.close();
+	const requests: string[] = [];
+	await provider(t, home, (body, res) => {
+		requests.push(body);
+		reply(res, requests.length === 1 ? "hard-limit summary" : "answer after compaction");
+	});
+	const { agent } = await createAgent({ home, maintenance: { softUsedTokens: 21_000, hardUsedTokens: 24_000 } });
+	try {
+		await finishFollowUp(agent, "Continue after the hard cap");
+		await agent.conversation.waitForIdle(context);
+		assert.equal(requests.length, 2);
+		assert.match(requests[1]!, /hard-limit summary/);
+		assert.deepEqual(await revisions(agent), []);
+	} finally {
+		await agent.close();
+	}
+});
+
 test("automatic revision and compaction run in order before queued input", { timeout: 15_000 }, async (t) => {
 	const { agent: seeded, home } = await fixture(t, five, true, "sqlite");
 	await finishFollowUp(seeded, "Remember the initial turn");
@@ -372,7 +417,7 @@ test("automatic revision and compaction run in order before queued input", { tim
 	let requests = 0;
 	let nextRequest = "";
 	await provider(t, home, (body, res) => {
-		if (++requests === 1) reply(res, "first answer", 34_000);
+		if (++requests === 1) reply(res, "first answer", 97_000);
 		else if (requests === 2) reply(res, "revision done");
 		else if (requests === 3) summary.resolve(res);
 		else {
