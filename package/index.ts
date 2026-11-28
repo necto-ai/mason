@@ -16,6 +16,7 @@ import {
 	type LiveState,
 	MemoryStorage,
 	type Submission,
+	type TaskId,
 	type UsageState,
 	type WatchHandle,
 } from "@earendil-works/pi-durable";
@@ -26,9 +27,10 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { memoryTools } from "./src/agent-files.ts";
 import { localDevice } from "./src/device.ts";
 import { ensureHome, home as homePaths } from "./src/home.ts";
+import { automaticMaintenance } from "./src/maintenance.ts";
 import { connectModels, ensureCatalog, type FauxStep, fauxModels } from "./src/models.ts";
 import { DEFAULT_SOUL, promptExtension } from "./src/prompt.ts";
-import { revisionHook } from "./src/revision.ts";
+import { revision } from "./src/revision.ts";
 import { readSettings, type Settings } from "./src/settings.ts";
 import { declareTools } from "./src/tools.ts";
 
@@ -58,7 +60,7 @@ export interface AgentOptions {
 	readonly soul?: string;
 	/** Answer with the faux provider instead of a model, or say what it replies. */
 	readonly faux?: boolean | readonly FauxStep[];
-	/** Set false to compact without revising memory. */
+	/** Set false to disable automatic revision without disabling compaction. */
 	readonly revise?: boolean;
 	/** Maximum model turns per memory revision. Defaults to 20. */
 	readonly revisionMaxTurns?: number;
@@ -81,6 +83,10 @@ export interface Agent {
 	submit(text: string, mode: "followUp" | "steer", context?: Context): Promise<Submission>;
 	/** The transcript, oldest first. */
 	entries(limit?: number, context?: Context): Promise<readonly EntryRecord[]>;
+	/** Admit a compaction without revising memory. */
+	compact(context?: Context): Promise<TaskId>;
+	/** Admit a memory revision without compacting. */
+	revise(context?: Context): Promise<TaskId>;
 	/** Chord's watch over the conversation: the view, then its changes. */
 	watch(context?: Context): Promise<WatchHandle<AgentView>>;
 	close(context?: Context): Promise<void>;
@@ -100,6 +106,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			? await connectModels(settings, paths)
 			: fauxModels(options.faux === true ? undefined : options.faux);
 	const registry = createRegistry();
+	const reviser = revision(paths, registry, revisionMaxTurns);
 	const extensions = [
 		...declareTools([
 			CodingTools,
@@ -107,7 +114,8 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			createToolSearchExtension(),
 		]),
 		promptExtension(paths),
-		revisionHook(paths, registry, () => ({ root, harness }), options.revise !== false, revisionMaxTurns),
+		reviser.extension,
+		automaticMaintenance(() => ({ root, harness }), options.revise === false ? undefined : reviser.task),
 	];
 	for (const extension of extensions) registry.install(extension);
 	const device = localDevice(paths.workspaceDir);
@@ -153,6 +161,15 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		},
 		async entries(limit = 50, context = BACKGROUND_CONTEXT) {
 			return (await root.entries({ order: "ascending" }, limit, undefined, context)).items;
+		},
+		compact(context = BACKGROUND_CONTEXT) {
+			return root.compact(undefined, context);
+		},
+		revise(context = BACKGROUND_CONTEXT) {
+			return root.commit(
+				(tx) => tx.createTask(reviser.task, null, { ownership: { kind: "conversation" } }),
+				context,
+			);
 		},
 		watch(context = BACKGROUND_CONTEXT) {
 			return root.watch(context);

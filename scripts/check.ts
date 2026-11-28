@@ -38,7 +38,9 @@ try {
 		},
 		context,
 	);
-	await agent.conversation.compact(undefined, context);
+	await agent.revise(context);
+	await agent.conversation.waitForIdle(context);
+	await agent.compact(context);
 	await agent.conversation.waitForIdle(context);
 	const compacted = await agent.entries();
 	const revision = compacted.find((entry) => entry.kind === "mason.revision");
@@ -48,9 +50,9 @@ try {
 		!compacted.some((entry) => entry.kind === "pi.compaction" && entry.id > revision.id) ||
 		!(await readFile(join(home, "agent", "profile.md"), "utf8")).includes("oak keels")
 	) {
-		throw new Error("compaction did not revise memory");
+		throw new Error("revision or compaction did not complete");
 	}
-	console.log("compaction: revised and wrote profile.md");
+	console.log("revision: wrote profile.md; compaction: summarized the transcript");
 } finally {
 	await agent.close();
 	await rm(home, { recursive: true, force: true });

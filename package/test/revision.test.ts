@@ -50,14 +50,20 @@ async function pad(agent: Agent) {
 
 async function compact(agent: Agent) {
 	await pad(agent);
-	const id = await agent.conversation.compact(undefined, context);
+	const id = await agent.compact(context);
 	await agent.conversation.waitForIdle(context);
 	const entry = (await agent.entries(200)).find((e) => CompactionEntry.is(e) && e.byTaskId === id);
 	assert.ok(entry, "pi-durable committed a summary for this task");
 	return { id, entry };
 }
 
-test("three skips preserve four rounds; the fifth revises before compaction and refreshes the next prompt", async (t) => {
+async function revise(agent: Agent) {
+	const id = await agent.revise(context);
+	await agent.conversation.waitForIdle(context);
+	return id;
+}
+
+test("manual revision preserves the round boundary and refreshes memory without compacting", async (t) => {
 	const { agent, home } = await fixture(t, [
 		read(1),
 		read(2),
@@ -78,12 +84,15 @@ test("three skips preserve four rounds; the fifth revises before compaction and 
 	await finishFollowUp(agent, "What did the first four steps show?");
 	assert.equal((await agent.entries()).filter(ToolResultEntry.is).length, 4);
 	for (let i = 0; i < 3; i++) {
-		const { id } = await compact(agent);
+		const id = await revise(agent);
+		await compact(agent);
 		assert.deepEqual(await children(agent, id), []);
 		assert.deepEqual((await revisions(agent))[i]?.data, { taskId: id, outcome: "skipped", reason: "few-rounds" });
 	}
 	await finishFollowUp(agent, `And the fifth? ${"x".repeat(1_000)} tail beyond the cap`);
-	const { id, entry } = await compact(agent);
+	const id = await revise(agent);
+	assert.equal((await agent.entries()).filter(CompactionEntry.is).length, 3);
+	const { entry } = await compact(agent);
 	const [child] = await children(agent, id);
 	assert.ok(child);
 	assert.equal((await children(agent, id)).length, 1);
@@ -117,7 +126,7 @@ test("three skips preserve four rounds; the fifth revises before compaction and 
 	assert.match(JSON.stringify(system), /oak keel/);
 	assert.match(JSON.stringify(system), /Caulking the hull/);
 	const view = await agent.conversation.context(context);
-	assert.deepEqual(view.contributions[view.entries.findIndex((e) => e.id === revision.id)], []);
+	assert.deepEqual(view.contributions[view.entries.findIndex((e) => e.id === revision.id)] ?? [], []);
 	assert.doesNotMatch(JSON.stringify(view.messages), /finding number 1|revision done/);
 });
 
@@ -127,8 +136,8 @@ test("revisionMaxTurns rejects invalid limits", async () => {
 	}
 });
 
-test("revise:false still compacts without a record or child", async (t) => {
-	const { agent } = await fixture(t, [read(1), read(2), read(3), read(4), read(5), "answer", "summary"], false);
+test("manual compact does not revise even when revision is enabled and eligible", async (t) => {
+	const { agent } = await fixture(t, [read(1), read(2), read(3), read(4), read(5), "answer", "summary"]);
 	await finishFollowUp(agent, "Collect findings");
 	const { id } = await compact(agent);
 	assert.deepEqual(await revisions(agent), []);
@@ -154,21 +163,23 @@ test("a thrown revision tool fails the revision, not the compaction, and doesn't
 	await finishFollowUp(agent, "Collect findings");
 	const path = join(home, "agent", "profile.md");
 	await mkdir(path);
-	const failure = await compact(agent);
+	const failedId = await revise(agent);
+	await compact(agent);
 	const [failedRevision] = await revisions(agent);
 	assert.deepEqual(failedRevision?.data, {
-		taskId: failure.id,
+		taskId: failedId,
 		outcome: "failed",
 		reason: "tool-error",
-		conversationId: (await children(agent, failure.id))[0]?.id,
+		conversationId: (await children(agent, failedId))[0]?.id,
 	});
 	await finishFollowUp(agent, "Can you still answer?");
 	await rm(path, { recursive: true });
-	const success = await compact(agent);
+	const successId = await revise(agent);
+	await compact(agent);
 	assert.deepEqual((await revisions(agent))[1]?.data, {
-		taskId: success.id,
+		taskId: successId,
 		outcome: "revised",
-		conversationId: (await children(agent, success.id))[0]?.id,
+		conversationId: (await children(agent, successId))[0]?.id,
 	});
 	assert.equal(await readFile(path, "utf8"), profile);
 });
@@ -244,7 +255,7 @@ test("close after the write resumes the same revision and commits it once", { ti
 	});
 	let { agent } = await createAgent({ home });
 	try {
-		const id = await agent.conversation.compact(undefined, context);
+		const id = await agent.revise(context);
 		await held.promise;
 		const [before] = await children(agent, id);
 		assert.ok(before);
@@ -262,9 +273,9 @@ test("close after the write resumes the same revision and commits it once", { ti
 			(await revisions(agent)).map((e) => e.data),
 			[{ taskId: id, outcome: "revised", conversationId: before.id }],
 		);
-		assert.equal((await agent.entries()).filter(CompactionEntry.is).length, 1);
+		assert.equal((await agent.entries()).filter(CompactionEntry.is).length, 0);
 		assert.equal(await readFile(join(home, "agent", "profile.md"), "utf8"), profile);
-		assert.equal(requests, 4);
+		assert.equal(requests, 3);
 		for (const body of bodies.slice(0, 3)) {
 			const { tools, messages } = JSON.parse(body);
 			assert.deepEqual(tools.map((tool: { function: { name: string } }) => tool.function.name).sort(), [
@@ -294,7 +305,8 @@ test("a timed-out revision is stopped and compaction still completes", { timeout
 	t.mock.method(AbortSignal, "timeout", (ms: number) => timeout(ms === 90_000 ? 1000 : ms));
 	const { agent } = await createAgent({ home });
 	try {
-		const { id } = await compact(agent);
+		const id = await revise(agent);
+		await compact(agent);
 		await disconnected.promise;
 		assert.match(JSON.stringify(await revisions(agent)), /"outcome":"failed","reason":"timeout"/);
 		await assertReviserAborted(agent, id);
@@ -316,7 +328,7 @@ async function assertReviserAborted(agent: Agent, id: TaskId) {
 	assert.equal(submission.reason, "aborted");
 }
 
-test("cancelling compaction stops its revision without consuming the boundary", { timeout: 15_000 }, async (t) => {
+test("cancelling revision stops its child without consuming the boundary", { timeout: 15_000 }, async (t) => {
 	const { agent: seeded, home } = await fixture(t, five, true, "sqlite");
 	await finishFollowUp(seeded, "Make findings");
 	await pad(seeded);
@@ -332,27 +344,27 @@ test("cancelling compaction stops its revision without consuming the boundary", 
 	});
 	const { agent } = await createAgent({ home });
 	try {
-		const id = await agent.conversation.compact(undefined, context);
+		const id = await agent.revise(context);
 		await held.promise;
 		await agent.conversation.abort(context);
 		await disconnected.promise;
 		await assertReviserAborted(agent, id);
 		assert.deepEqual(await revisions(agent), []);
 		assert.equal((await agent.entries()).some(CompactionEntry.is), false);
-		const next = await compact(agent);
+		const next = await revise(agent);
 		assert.deepEqual((await revisions(agent))[0]?.data, {
-			taskId: next.id,
+			taskId: next,
 			outcome: "revised",
-			conversationId: (await children(agent, next.id))[0]?.id,
+			conversationId: (await children(agent, next))[0]?.id,
 		});
-		assert.equal(requests, 3);
+		assert.equal(requests, 2);
 	} finally {
 		await agent.close();
 	}
 });
 
-test("soft-threshold compaction runs after settlement and before queued input", { timeout: 15_000 }, async (t) => {
-	const { agent: seeded, home } = await fixture(t, ["seed answer"], true, "sqlite");
+test("automatic revision and compaction run in order before queued input", { timeout: 15_000 }, async (t) => {
+	const { agent: seeded, home } = await fixture(t, five, true, "sqlite");
 	await finishFollowUp(seeded, "Remember the initial turn");
 	await pad(seeded);
 	await seeded.close();
@@ -361,7 +373,8 @@ test("soft-threshold compaction runs after settlement and before queued input", 
 	let nextRequest = "";
 	await provider(t, home, (body, res) => {
 		if (++requests === 1) reply(res, "first answer", 34_000);
-		else if (requests === 2) summary.resolve(res);
+		else if (requests === 2) reply(res, "revision done");
+		else if (requests === 3) summary.resolve(res);
 		else {
 			nextRequest = body;
 			reply(res, "next answer");
@@ -380,8 +393,11 @@ test("soft-threshold compaction runs after settlement and before queued input", 
 		reply(res, "summary of early history");
 		assert.equal((await next.wait(context)).status, "done");
 		assert.match(nextRequest, /summary of early history/);
-		assert.equal((await agent.entries()).filter(CompactionEntry.is).length, 1);
-		assert.equal(requests, 3);
+		const [compaction] = (await agent.entries()).filter(CompactionEntry.is);
+		const [revision] = await revisions(agent);
+		assert.ok(revision && compaction && revision.id < compaction.id);
+		assert.match(JSON.stringify(revision.data), /"outcome":"revised"/);
+		assert.equal(requests, 4);
 	} finally {
 		await agent.close();
 	}
