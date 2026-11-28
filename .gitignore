@@ -39,5 +39,5 @@ deploy/vpn/config.json
 deploy/.env
 deploy/vpn/happ.url
 
-# The nix build output: a symlink into the store, never source.
-/result
+# Other checkouts of this repository
+.worktrees/

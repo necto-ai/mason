@@ -17,15 +17,15 @@
   ];
 
   scripts.setup.exec = ''
-    bash scripts/setup.sh
+    npm install
   '';
 
-  scripts.dev.exec = ''
-    node --experimental-strip-types packages/mason-agent/src/server/main.ts
+  scripts.check.exec = ''
+    npm run check
   '';
 
-  scripts.test-all.exec = ''
-    node --experimental-strip-types --test packages/mason-agent/test/*.test.ts
+  scripts.typecheck.exec = ''
+    npm run typecheck
   '';
 
   enterShell = ''
