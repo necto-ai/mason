@@ -1,12 +1,22 @@
-# Mason
+# mason-core
 
-Mason is a Node.js runtime for one agent on one machine, with a conversation that can resume when you reopen the same home.
+Mason runs one durable agent in your Node.js process. Open the agent, submit input, and read its transcript or watch its
+live state. Its conversation resumes from the same home when you reopen it.
 
-- [Run one turn offline](getting-started.md#run-one-turn-offline) without a model server or credentials.
-- [Chat in a terminal](getting-started.md#chat-in-a-terminal) with a real model.
-- [Configure a home](getting-started.md#configure-a-home): choose a model, set up credentials, and find the transcript.
-- [Embed Mason](getting-started.md#embed-mason) in your own process.
+## Built with Mason
 
-Your app opens the agent, submits text, and reads transcript entries or watches the conversation change. Mason uses
-pi-durable to run turns and save state in SQLite by default; tool calls run on the same machine, starting in the
-agent's workspace. The [terminal example](../../../examples/tui/main.mts) is an in-process client, not a separate server.
+- [Terminal chat](../../../examples/tui/main.mts) — an in-process client with live conversation updates.
+- [Custom tool](../../../examples/custom-tool/main.mts) — a scripted turn that calls an application tool offline.
+- [Calendar event feed](../../../examples/events/main.mts) — a service that decides what should wake the agent.
+
+[Run the repository examples](getting-started.md).
+
+## What do you want to build?
+
+- [Embed an agent](embedding.md) in your application.
+- [Configure a model, home, or tool budget](configuration.md).
+- [Give the agent your application's tools](extensions-and-tools.md).
+- [Wake the agent from a service event](extensions-and-tools.md#service-events).
+
+Mason uses [pi-durable](https://github.com/earendil-works/pi/tree/v1.5.0/packages/durable) for turn execution and
+persistence. Read its documentation for the underlying conversation, entry, and watch types.

@@ -12,6 +12,7 @@ export function localDevice(workspaceDir: string): Device {
 		command: [
 			"/usr/bin/env",
 			"-i",
+			// biome-ignore lint/style/noProcessEnv: forward the host's executable search path to the daemon
 			`PATH=${process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin"}`,
 			`HOME=${homedir()}`,
 			localDaemon(),

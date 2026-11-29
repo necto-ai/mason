@@ -37,5 +37,29 @@
 			}
 		}
 	},
-	"overrides": []
+	"overrides": [
+		{
+			"includes": ["src/**/*.ts"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noProcessEnv": "error",
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"paths": {
+									"../index.ts": "Pass startup configuration in from the host.",
+									"node:process": "Read environment configuration in the host.",
+									"process": "Read environment configuration in the host."
+								},
+								"patterns": [
+									{ "group": ["**/settings.ts"], "message": "Pass startup configuration in from the host." }
+								]
+							}
+						}
+					}
+				}
+			}
+		}
+	]
 }

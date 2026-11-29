@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 export interface Home {
@@ -14,6 +15,10 @@ export interface Home {
 	readonly skillsDir: string;
 	readonly workspaceDir: string;
 	readonly dataDir: string;
+}
+
+export function defaultHome(name = "mason"): string {
+	return join(homedir(), ".mason", name);
 }
 
 export function home(path: string): Home {
