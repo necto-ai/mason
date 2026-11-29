@@ -56,7 +56,8 @@ Unknown JSON fields and invalid settings are rejected by name. Pi's model catalo
 `tools.maxDeclared` is a positive safe integer, default **12**. Raise it if the model needs more tools on its first
 request; lower it if tool definitions take up too much context. The budget includes `tool_search`: at **1**, a
 fresh conversation starts with only search. Deferred tools can be loaded by search even when it takes the active
-list over the initial limit. Tools explicitly marked deferred stay deferred at startup.
+list over the initial limit. Loaded tools can stay available when you reopen the same conversation. Raising the
+budget does not promote explicitly deferred tools. Tools callable only by other tools do not count toward it.
 
 To change only this setting in `service/settings.json`, add the `tools` field alongside any existing model fields:
 

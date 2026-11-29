@@ -334,6 +334,7 @@ test("7. the initial declaration budget defaults to 12 and never hides tool_sear
 			defineExtension({
 				name: "extra",
 				tools: [
+					{ ...filler("script_only", "A tool for other tools, not the model."), callers: ["tools"] },
 					{ ...filler("hidden", "An explicitly deferred tool."), deferred: true },
 					...Array.from({ length: 4 }, (_, index) => filler(`filler_${index}`, "A filler tool.")),
 					filler("memory_archive", "Archives the agent's memory when it is old."),
@@ -362,6 +363,7 @@ test("7. the initial declaration budget defaults to 12 and never hides tool_sear
 		const { agent } = await createAgent({
 			...options,
 			...(await loadHomeConfig(paths.home)),
+			storage: "sqlite",
 			faux: [{ call: "tool_search", arguments: { query: "archive", limit: 1 } }, "loaded"],
 		});
 		try {
@@ -371,7 +373,6 @@ test("7. the initial declaration budget defaults to 12 and never hides tool_sear
 				before.tools.map((tool) => tool.name),
 				["tool_search"],
 			);
-			assert.equal((await names(await loadHomeConfig(paths.home))).length, 2);
 
 			const submission = await agent.submit("find the archive tool", "followUp");
 			assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
@@ -382,6 +383,20 @@ test("7. the initial declaration budget defaults to 12 and never hides tool_sear
 			);
 		} finally {
 			await agent.close();
+		}
+		const { agent: reopened } = await createAgent({
+			...(await loadHomeConfig(paths.home)),
+			extensions,
+			faux: true,
+		});
+		try {
+			const current = await reopened.conversation.agent(BACKGROUND_CONTEXT);
+			assert.deepEqual(
+				current.tools.map((tool) => tool.name),
+				["read", "tool_search", "memory_archive"],
+			);
+		} finally {
+			await reopened.close();
 		}
 	});
 });

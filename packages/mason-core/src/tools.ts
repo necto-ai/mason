@@ -1,5 +1,4 @@
 import type { Extension, ToolRegistration } from "@earendil-works/pi-durable";
-
 import { TOOL_SEARCH_TOOL_NAME } from "@earendil-works/pi-durable/tool-search";
 
 export interface ToolsOptions {
@@ -28,7 +27,8 @@ export function declareTools<Tool extends ToolRegistration>(
 		return {
 			...extension,
 			tools: extension.tools.map((tool) => {
-				if (tool.name === TOOL_SEARCH_TOOL_NAME || tool.deferred === true) return tool;
+				if (tool.name === TOOL_SEARCH_TOOL_NAME || tool.deferred || tool.callers?.includes("model") === false)
+					return tool;
 				return remaining-- > 0 ? tool : { ...tool, deferred: true as const };
 			}),
 		};
