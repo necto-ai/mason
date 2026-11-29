@@ -23,6 +23,10 @@ and reopen the agent to apply edits; a running agent does not watch the file.
 
 ## Home files
 
+Opening an agent requires a real directory, even with inline config and `storage: "memory"`. The home is the
+source of truth for the profile, skills, and dated logs the agent reads and revises. In-memory storage applies
+to the conversation database, not those files. Mason creates missing home directories.
+
 Paths are relative to the home directory:
 
 | Path | Purpose |
@@ -51,7 +55,11 @@ must support the chosen level. Mason checks the provider/model against `models.j
 In code, put model selection in the `model` group with those same fields; omitted fields use the defaults above.
 Unknown JSON fields and invalid settings are rejected by name. Pi's model catalog and credentials stay separate.
 
-## Tool declaration budget
+## Tools
+
+An extension can mark a tool `deferred: true` to leave it out of the initial declarations while keeping it
+discoverable. Omit the flag to let it compete for the initial budget. Don't register a tool you want to disable
+entirely. Mason does not yet offer per-tool exposure overrides for built-in tools.
 
 `tools.maxDeclared` is a positive safe integer, default **12**. Raise it if the model needs more tools on its first
 request; lower it if tool definitions take up too much context. The budget includes `tool_search`: at **1**, a
@@ -83,6 +91,19 @@ one reached triggers that stage.
 
 Token thresholds and the revision turn limit must be positive safe integers. Soft thresholds must trigger before hard
 thresholds. See [the package entry point](../index.ts) for the full startup configuration.
+
+## Startup options
+
+| `createAgent` option | Where to set it | Purpose |
+| --- | --- | --- |
+| `home`, `name` | Code | Choose a home path, or a name under `~/.mason` when no path is supplied. |
+| `model` | Code or home JSON | Pick the provider, model, and thinking level. In JSON these are top-level fields. |
+| `tools` | Code or home JSON | Tune the initial tool declarations. |
+| `soul` | Code | Seed the instructions when the home has no soul file. Edit the existing soul file to change it. |
+| `storage` | Code | Use SQLite by default, or keep conversation state in memory. |
+| `faux` | Code | Use a scripted model for offline runs. |
+| `maintenance`, `revise`, `revisionMaxTurns` | Code | Set context and revision policies. |
+| `extensions`, `classifyEvent` | Code | Register [tools and services](extensions-and-tools.md) and decide which events wake the agent. |
 
 Keep credentials out of `settings.json`. For example, set a catalog entry's `apiKey` to `"$PROVIDER_API_KEY"`
 and provide that environment variable outside the repository. Don't commit credentials, homes, or transcripts.

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { JsonObject, Models, ModelThinkingLevel, Provider } from "@earendil-works/pi-ai";
 import { createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import type { Home } from "./home.ts";
@@ -15,7 +16,6 @@ export interface ModelSettings {
 }
 
 export const DEFAULT_MODEL_SETTINGS: ModelSettings = { provider: "ollama", model: "bonsai-2:9b", thinking: "off" };
-const THINKING: readonly ModelThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 export function modelSettings(
 	options: Partial<Record<keyof ModelSettings, unknown>> = {},
@@ -32,8 +32,8 @@ export function modelSettings(
 	if (typeof provider !== "string" || provider === "")
 		throw new TypeError(`${prefix}provider must be a non-empty string`);
 	if (typeof model !== "string" || model === "") throw new TypeError(`${prefix}model must be a non-empty string`);
-	if (!THINKING.includes(thinking as ModelThinkingLevel))
-		throw new RangeError(`${prefix}thinking is one of ${THINKING.join(", ")}`);
+	if (!MODEL_THINKING_LEVELS.includes(thinking as ModelThinkingLevel))
+		throw new RangeError(`${prefix}thinking is one of ${MODEL_THINKING_LEVELS.join(", ")}`);
 	return { provider, model, thinking: thinking as ModelThinkingLevel };
 }
 /**

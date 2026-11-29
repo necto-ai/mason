@@ -29,7 +29,7 @@ Mason integration.
 ## Tool discovery
 
 Tools outside the initial declaration budget are deferred, not disabled. The model can find and load them with
-`tool_search`. See [Configuration](configuration.md#tool-declaration-budget) to change the initial budget.
+`tool_search`. See [Tools configuration](configuration.md#tools) for extension-level deferral and the initial budget.
 
 ## Service events
 
