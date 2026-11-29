@@ -103,7 +103,8 @@ thresholds. See [the package entry point](../index.ts) for the full startup conf
 | `storage` | Code | Use SQLite by default, or keep conversation state in memory. |
 | `faux` | Code | Use a scripted model for offline runs. |
 | `maintenance`, `revise`, `revisionMaxTurns` | Code | Set context and revision policies. |
-| `extensions`, `classifyEvent` | Code | Register [tools and services](extensions-and-tools.md) and decide which events wake the agent. |
+| `extensions` | Code | Register [tools and services](extensions-and-tools.md). |
+| `eventFilter` | Code | Select a [Pi classifier for service events](extensions-and-tools.md#optional-event-filter). |
 
 Keep credentials out of `settings.json`. For example, set a catalog entry's `apiKey` to `"$PROVIDER_API_KEY"`
 and provide that environment variable outside the repository. Don't commit credentials, homes, or transcripts.

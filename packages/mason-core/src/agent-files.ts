@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
 	existsSync,
 	lstatSync,
@@ -5,6 +6,8 @@ import {
 	readdirSync,
 	readFileSync,
 	realpathSync,
+	renameSync,
+	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
@@ -15,6 +18,9 @@ import type { Home } from "./home.ts";
 import { discover, fit, PROFILE_MAX_CHARS, parseSkill, type Skill, today } from "./memory.ts";
 
 export const WRITE_MAX_BYTES = 32 * 1024;
+export const EVENT_FILTER_PROMPT = "event-filter.txt";
+const eventFileName = (path: string) =>
+	path === EVENT_FILTER_PROMPT || /^log[/\\]\d{4}-\d{2}-\d{2}\.events\.json$/.test(path);
 
 const LIST_MAX = 200;
 const GREP_MAX = 100;
@@ -103,18 +109,42 @@ function locate(home: Home, path: string): Located {
 	return { real: target };
 }
 
-function list(home: Home, path: string): ToolExecutionResult {
+export function eventFile(home: Home, path: string) {
+	const at = locate(home, path);
+	const real = join(canonical(home.agentDir), path);
+	if ("refused" in at || at.real !== real) throw new Error(`Event file ${path} must not be a symlink`);
+	const info = statSync(real, { throwIfNoEntry: false });
+	if (info && !info.isFile()) throw new Error(`Event file ${path} must be a regular file`);
+	return { real, info };
+}
+
+export function replaceFile(path: string, content: string) {
+	const temp = join(dirname(path), `.mason-event-${randomUUID()}.tmp`);
+	try {
+		writeFileSync(temp, content, { encoding: "utf8", mode: 0o600, flag: "wx", flush: true });
+		renameSync(temp, path);
+	} finally {
+		rmSync(temp, { force: true });
+	}
+}
+
+const hidden = (root: string, path: string, eventFilter: boolean) =>
+	basename(path).startsWith(".mason-event-") || (!eventFilter && eventFileName(relative(root, path)));
+
+function list(home: Home, path: string, eventFilter: boolean): ToolExecutionResult {
 	const at = locate(home, path);
 	if ("refused" in at) return refusal(at.refused);
 	const info = statSync(at.real, { throwIfNoEntry: false });
 	if (info === undefined) return refusal(`"${path}" does not exist in ${home.agentDir}`);
 	if (!info.isDirectory()) return refusal(`"${path}" is not a directory`);
 	const root = canonical(home.agentDir);
-	const lines = readdirSync(at.real, { withFileTypes: true }).map((entry) => {
+	const lines = readdirSync(at.real, { withFileTypes: true }).flatMap((entry) => {
 		const full = join(at.real, entry.name);
-		if (!inside(root, canonical(full))) return `${entry.name} -> refused: symlink points outside agent/`;
-		if (entry.isDirectory()) return `${entry.name}/`;
-		return `${entry.name} (${statSync(full, { throwIfNoEntry: false })?.size ?? 0} bytes)`;
+		const real = canonical(full);
+		if (hidden(root, full, eventFilter) || hidden(root, real, eventFilter)) return [];
+		if (!inside(root, real)) return [`${entry.name} -> refused: symlink points outside agent/`];
+		if (entry.isDirectory()) return [`${entry.name}/`];
+		return [`${entry.name} (${statSync(full, { throwIfNoEntry: false })?.size ?? 0} bytes)`];
 	});
 	const sorted = lines.sort((left, right) => left.localeCompare(right));
 	if (sorted.length > LIST_MAX) sorted.splice(LIST_MAX, 0, `+ ${sorted.length - LIST_MAX} more`);
@@ -129,7 +159,7 @@ function files(dir: string): string[] {
 	});
 }
 
-function grep(home: Home, pattern: string, path: string): ToolExecutionResult {
+function grep(home: Home, pattern: string, path: string, eventFilter: boolean): ToolExecutionResult {
 	const at = locate(home, path);
 	if ("refused" in at) return refusal(at.refused);
 	let expression: RegExp;
@@ -143,6 +173,7 @@ function grep(home: Home, pattern: string, path: string): ToolExecutionResult {
 	if (info === undefined) return refusal(`"${path}" does not exist in ${home.agentDir}`);
 	const lines: string[] = [];
 	for (const file of info.isDirectory() ? files(at.real) : [at.real]) {
+		if (hidden(root, file, eventFilter)) continue;
 		for (const [index, line] of readFileSync(file, "utf8").split("\n").entries()) {
 			if (expression.test(line)) lines.push(`${relative(root, file)}:${index + 1}: ${line}`);
 		}
@@ -164,16 +195,32 @@ function shape(home: Home, target: string): Shape {
 	return { refused: `"${path}" is not a memory file: profile.md, log/<today>.md, skills/<name>/SKILL.md` };
 }
 
-function writeMemory(home: Home, read: Set<string>, path: string, content: string): ToolExecutionResult {
+function writeMemory(
+	home: Home,
+	read: Set<string>,
+	path: string,
+	content: string,
+	eventFilter: boolean,
+): ToolExecutionResult {
 	const at = locate(home, path);
 	if ("refused" in at) return refusal(at.refused);
 	const bytes = Buffer.byteLength(content, "utf8");
 	if (bytes > WRITE_MAX_BYTES) {
 		return refusal(`"${path}" is ${bytes} bytes, the write limit is ${WRITE_MAX_BYTES} bytes (32 KB)`);
 	}
+	const root = canonical(home.agentDir);
+	const relativePath = relative(root, at.real);
+	if (hidden(root, at.real, eventFilter)) return refusal(`"${path}" is not writable memory`);
+	if (eventFileName(relativePath)) {
+		if (relativePath !== EVENT_FILTER_PROMPT) return refusal(`"${path}" is a read-only event log`);
+		const { real, info } = eventFile(home, EVENT_FILTER_PROMPT);
+		if (!info || !read.has(real)) return refusal(`Read ${EVENT_FILTER_PROMPT} before replacing it`);
+		if (!content.trim()) return refusal(`The event filter prompt must not be empty`);
+		replaceFile(real, content);
+		return answer(`wrote ${relativePath} (${bytes} bytes)`);
+	}
 	const target = shape(home, at.real);
 	if ("refused" in target) return refusal(target.refused);
-	const relativePath = relative(canonical(home.agentDir), at.real);
 	if (target.kind === "profile" && content.length > PROFILE_MAX_CHARS) {
 		return refusal(`profile.md is ${content.length} characters, the limit is ${PROFILE_MAX_CHARS}`);
 	}
@@ -208,9 +255,11 @@ function writeMemory(home: Home, read: Set<string>, path: string, content: strin
 export function memoryTools({
 	home,
 	write,
+	eventFilter = false,
 }: {
 	readonly home: Home;
 	readonly write: boolean;
+	readonly eventFilter?: boolean;
 }): readonly ToolRegistration[] {
 	const read = new Set<string>();
 	const tools = [
@@ -221,7 +270,10 @@ export function memoryTools({
 			({ path }) => {
 				const at = locate(home, path);
 				if ("refused" in at) return refusal(at.refused);
-				if (statSync(at.real, { throwIfNoEntry: false })?.isFile() !== true) {
+				if (
+					hidden(canonical(home.agentDir), at.real, eventFilter) ||
+					statSync(at.real, { throwIfNoEntry: false })?.isFile() !== true
+				) {
 					return refusal(`"${path}" is not a file in ${home.agentDir}`);
 				}
 				read.add(at.real);
@@ -232,7 +284,7 @@ export function memoryTools({
 			"memory_list",
 			"List the files and directories in the agent's memory. Paths are relative to agent/.",
 			obj({ path: opt(str({ description: PATH_HELP })) }),
-			({ path }) => list(home, path ?? "."),
+			({ path }) => list(home, path ?? ".", eventFilter),
 		),
 		tool(
 			"memory_grep",
@@ -241,7 +293,7 @@ export function memoryTools({
 				pattern: str({ description: "Regular expression to match" }),
 				path: opt(str({ description: PATH_HELP })),
 			}),
-			({ pattern, path }) => grep(home, pattern, path ?? "."),
+			({ pattern, path }) => grep(home, pattern, path ?? ".", eventFilter),
 		),
 	];
 	if (write) {
@@ -250,7 +302,7 @@ export function memoryTools({
 				"memory_write",
 				"Replace a whole memory file: profile.md, today's log, or skills/<name>/SKILL.md. Read an existing file first.",
 				obj({ path: str({ description: PATH_HELP }), content: str({ description: "The whole new file" }) }),
-				({ path, content }) => writeMemory(home, read, path, content),
+				({ path, content }) => writeMemory(home, read, path, content, eventFilter),
 			),
 		);
 	}

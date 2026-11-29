@@ -8,6 +8,10 @@ const feed = new URL(MASON_EVENT_FEED);
 const { agent } = await createAgent({
 	...(await loadHomeConfig(MASON_HOME)),
 	faux: ["Calendar checked."],
+	eventFilter: {
+		provider: process.env.MASON_EVENT_CLASSIFIER_PROVIDER ?? "typesafe",
+		model: process.env.MASON_EVENT_CLASSIFIER_MODEL ?? "jev-latest",
+	},
 	extensions: [
 		{
 			name: "calendar-feed",
@@ -28,9 +32,6 @@ const { agent } = await createAgent({
 			],
 		},
 	],
-	async classifyEvent(event) {
-		return event.kind === "appointment.changed" ? "wake" : "logOnly";
-	},
 });
 
 const watch = await agent.watch();
