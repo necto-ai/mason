@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createAgent } from "../index.ts";
+import { createAgent, loadHomeConfig } from "../index.ts";
 import { ensureHome, home as homePaths } from "../src/home.ts";
 import { catalogPath, connectModels, ensureCatalog } from "../src/models.ts";
 import { DEFAULT_SOUL } from "../src/prompt.ts";
@@ -28,13 +28,32 @@ async function seeded(dir: string): Promise<string[]> {
 
 test("settings and the catalog are seeded once and left alone", async () => {
 	await withHome(async (dir) => {
-		const first = await createAgent({ home: dir, faux: true, storage: "memory" });
+		const first = await createAgent({ ...(await loadHomeConfig(dir)), faux: true, storage: "memory" });
 		await first.agent.close();
 		const before = await seeded(dir);
 
-		const second = await createAgent({ home: dir, faux: true, storage: "memory" });
+		const second = await createAgent({ ...(await loadHomeConfig(dir)), faux: true, storage: "memory" });
 		await second.agent.close();
 		assert.deepEqual(await seeded(dir), before);
+	});
+});
+
+test("invalid tool budgets identify the field and JSON file", async () => {
+	await withHome(async (home) => {
+		const path = homePaths(home).settings;
+		for (const maxDeclared of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+			await assert.rejects(
+				createAgent({ home, tools: { maxDeclared } }),
+				/tools\.maxDeclared must be a positive safe integer/,
+			);
+			await writeFile(path, JSON.stringify({ tools: { maxDeclared } }));
+			await assert.rejects(
+				loadHomeConfig(home),
+				/settings\.json: tools\.maxDeclared must be a positive safe integer/,
+			);
+		}
+		await writeFile(path, JSON.stringify({ tools: { maxDeclard: 4 } }));
+		await assert.rejects(loadHomeConfig(home), /settings\.json: tools: unknown setting "maxDeclard"/);
 	});
 });
 
@@ -112,10 +131,8 @@ test("a key in the catalog resolves an environment variable and a command, throu
 test("two homes keep their own files", async () => {
 	await withHome(async (one) => {
 		await withHome(async (two) => {
-			const first = await createAgent({ home: one, faux: true, storage: "memory" });
-			await first.agent.close();
-			const second = await createAgent({ home: two, faux: true, storage: "memory" });
-			await second.agent.close();
+			await loadHomeConfig(one);
+			await loadHomeConfig(two);
 			await writeFile(join(one, "service", "settings.json"), JSON.stringify({ provider: "one", model: "one" }));
 			assert.equal(JSON.parse(await readFile(join(two, "service", "settings.json"), "utf8")).provider, "ollama");
 		});

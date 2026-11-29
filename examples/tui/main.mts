@@ -9,12 +9,11 @@ import {
 	UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Editor, matchesKey, ProcessTerminal, Text, TuiMainScreen } from "@earendil-works/pi-tui";
-import { AssistantEntry, createAgent, type EntryRecord, UserEntry } from "../../packages/mason-core/index.ts";
+import * as Mason from "../../packages/mason-core/index.ts";
 
 initTheme();
-const { agent, settings } = await createAgent({
-	home: process.env.MASON_HOME ?? join(homedir(), ".mason", "tui"),
-});
+const home = process.env.MASON_HOME ?? join(homedir(), ".mason", "tui");
+const { agent, settings } = await Mason.createAgent(await Mason.loadHomeConfig(home));
 
 const tui = new TuiMainScreen(new ProcessTerminal());
 const transcript = new Container();
@@ -39,18 +38,18 @@ function plain(message: Message | undefined): string {
 	return message.content.map((part) => ("text" in part ? part.text : "")).join("");
 }
 
-function show(entry: EntryRecord): void {
+function show(entry: Mason.EntryRecord): void {
 	if (entry.kind === "mason.service-events") transcript.addChild(new Text(plain(entry.model?.[0]), 1, 0));
-	else if (UserEntry.is(entry))
+	else if (Mason.UserEntry.is(entry))
 		transcript.addChild(new UserMessageComponent(plain(entry.model?.[0]), getMarkdownTheme()));
-	else if (AssistantEntry.is(entry))
+	else if (Mason.AssistantEntry.is(entry))
 		transcript.addChild(
 			new AssistantMessageComponent(entry.model?.[0] as AssistantMessage, false, getMarkdownTheme()),
 		);
 }
 
 const watch = await agent.watch();
-let shown: readonly EntryRecord[] | undefined;
+let shown: readonly Mason.EntryRecord[] | undefined;
 function render(view: typeof watch.value): void {
 	if (shown !== view.entries) {
 		shown = view.entries;

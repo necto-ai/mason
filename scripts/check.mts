@@ -8,6 +8,7 @@ const home = await mkdtemp(join(tmpdir(), "mason-check-"));
 const { agent } = await createAgent({
 	home,
 	faux: [
+		{ call: "tool_search", arguments: { query: "memory_read" } },
 		...Array.from({ length: 5 }, () => ({ call: "memory_read", arguments: { path: "profile.md" } })),
 		"I read the profile.",
 		{ call: "memory_read", arguments: { path: "profile.md" } },
@@ -16,8 +17,13 @@ const { agent } = await createAgent({
 		"The person builds boats.",
 	],
 	storage: "memory",
+	tools: { maxDeclared: 1 },
 });
 try {
+	const initial = await agent.conversation.agent(context);
+	if (initial.tools.length !== 1 || initial.tools[0]?.name !== "tool_search") {
+		throw new Error("the initial tool budget must leave tool_search discoverable");
+	}
 	await writeFile(join(home, "agent", "profile.md"), "They are a boat builder.\n");
 	const submission = await agent.submit("hello, who are you?", "followUp");
 	const turn = await submission.wait(context);
@@ -27,8 +33,9 @@ try {
 	if (turn.status !== "done" || !entries.some((entry) => AssistantEntry.is(entry))) {
 		throw new Error(`no answer: ${turn.status}`);
 	}
-	const read = entries.find((entry) => ToolResultEntry.is(entry));
-	if (read === undefined || !JSON.stringify(read).includes("They are a boat builder.")) {
+	if (
+		!entries.some((entry) => ToolResultEntry.is(entry) && JSON.stringify(entry).includes("They are a boat builder."))
+	) {
 		throw new Error("memory_read did not run");
 	}
 	await agent.conversation.submit(

@@ -1,14 +1,41 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { JsonObject, Models, Provider } from "@earendil-works/pi-ai";
+import type { JsonObject, Models, ModelThinkingLevel, Provider } from "@earendil-works/pi-ai";
 import { createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import type { Home } from "./home.ts";
-import type { Settings } from "./settings.ts";
 
+export interface ModelSettings {
+	readonly provider: string;
+	readonly model: string;
+	readonly thinking: ModelThinkingLevel;
+}
+
+export const DEFAULT_MODEL_SETTINGS: ModelSettings = { provider: "ollama", model: "bonsai-2:9b", thinking: "off" };
+const THINKING: readonly ModelThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+export function modelSettings(
+	options: Partial<Record<keyof ModelSettings, unknown>> = {},
+	prefix = "model.",
+): ModelSettings {
+	if (options === null || typeof options !== "object" || Array.isArray(options)) {
+		throw new TypeError("model must be an object");
+	}
+	const {
+		provider = DEFAULT_MODEL_SETTINGS.provider,
+		model = DEFAULT_MODEL_SETTINGS.model,
+		thinking = DEFAULT_MODEL_SETTINGS.thinking,
+	} = options;
+	if (typeof provider !== "string" || provider === "")
+		throw new TypeError(`${prefix}provider must be a non-empty string`);
+	if (typeof model !== "string" || model === "") throw new TypeError(`${prefix}model must be a non-empty string`);
+	if (!THINKING.includes(thinking as ModelThinkingLevel))
+		throw new RangeError(`${prefix}thinking is one of ${THINKING.join(", ")}`);
+	return { provider, model, thinking: thinking as ModelThinkingLevel };
+}
 /**
  * The registry a home starts with: one provider, the local ollama endpoint, and the two models on it. pi's `models.json`
  * shape, seeded once and then owned by the person; mason never rewrites it.
@@ -44,7 +71,7 @@ export async function ensureCatalog(paths: Home): Promise<void> {
  * pi's model runtime over the registry and the credentials, with the two questions answered before a turn rather than
  * during one: the chosen model is in the catalog, and the chosen thinking level is one it supports.
  */
-export async function connectModels(settings: Settings, paths: Home): Promise<ChatModels> {
+export async function connectModels(settings: ModelSettings, paths: Home): Promise<ChatModels> {
 	const modelsPath = catalogPath(paths);
 	const models = await ModelRuntime.create({
 		allowModelNetwork: false,

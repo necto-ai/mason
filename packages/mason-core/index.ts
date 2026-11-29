@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
@@ -26,18 +25,24 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { memoryTools } from "./src/agent-files.ts";
 import { localDevice } from "./src/device.ts";
 import { type ClassifyEvent, type MasonExtension, startEvents } from "./src/events.ts";
-import { ensureHome, home as homePaths } from "./src/home.ts";
+import { defaultHome, ensureHome, home as homePaths } from "./src/home.ts";
 import {
 	automaticMaintenance,
 	type MaintenanceOptions,
 	maintenanceLimits,
 	maintenancePolicy,
 } from "./src/maintenance.ts";
-import { connectModels, ensureCatalog, type FauxStep, fauxModels } from "./src/models.ts";
+import {
+	connectModels,
+	ensureCatalog,
+	type FauxStep,
+	fauxModels,
+	type ModelSettings,
+	modelSettings,
+} from "./src/models.ts";
 import { DEFAULT_SOUL, promptExtension } from "./src/prompt.ts";
 import { revision } from "./src/revision.ts";
-import { readSettings, type Settings } from "./src/settings.ts";
-import { declareTools } from "./src/tools.ts";
+import { declaredToolLimit, declareTools, type ToolsOptions } from "./src/tools.ts";
 
 export type { Context } from "@earendil-works/chord/context";
 export type {
@@ -54,11 +59,14 @@ export type {
 } from "@earendil-works/pi-durable";
 export { AssistantEntry, ResetEntry, SystemEntry, ToolResultEntry, UserEntry } from "@earendil-works/pi-durable";
 export type { ClassifyEvent, MasonExtension, ServiceEvent } from "./src/events.ts";
-export type { FauxStep } from "./src/models.ts";
+export type { FauxStep, ModelSettings } from "./src/models.ts";
+export { loadHomeConfig } from "./src/settings.ts";
 
 export interface AgentOptions {
 	readonly home?: string;
 	readonly name?: string;
+	readonly model?: Partial<ModelSettings>;
+	readonly tools?: ToolsOptions;
 	readonly soul?: string;
 	readonly faux?: boolean | readonly FauxStep[];
 	/** Disable automatic revision without disabling compaction. */
@@ -92,15 +100,16 @@ export interface Agent {
 	close(context?: Context): Promise<void>;
 }
 
-export async function createAgent(options: AgentOptions = {}): Promise<{ agent: Agent; settings: Settings }> {
+export async function createAgent(options: AgentOptions = {}): Promise<{ agent: Agent; settings: ModelSettings }> {
+	const settings = modelSettings(options.model);
+	const toolLimit = declaredToolLimit(options.tools);
 	const limits = maintenanceLimits(options.maintenance);
 	const revisionMaxTurns = options.revisionMaxTurns === undefined ? 20 : options.revisionMaxTurns;
 	if (!Number.isSafeInteger(revisionMaxTurns) || revisionMaxTurns < 1)
 		throw new RangeError("revisionMaxTurns must be a positive integer");
-	const paths = homePaths(options.home ?? join(homedir(), ".mason", options.name ?? "mason"));
+	const paths = homePaths(options.home ?? defaultHome(options.name));
 	await ensureHome(paths, options.soul ?? DEFAULT_SOUL);
 	await ensureCatalog(paths);
-	const settings = await readSettings(paths.settings);
 
 	const { models, ref } =
 		options.faux === undefined || options.faux === false
@@ -119,12 +128,15 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const registry = createRegistry();
 	const reviser = revision(paths, registry, revisionMaxTurns);
 	const extensions = [
-		...declareTools([
-			CodingTools,
-			defineExtension({ name: "memory", tools: memoryTools({ home: paths, write: false }) }),
-			createToolSearchExtension(),
-			...(options.extensions ?? []),
-		]),
+		...declareTools(
+			[
+				CodingTools,
+				defineExtension({ name: "memory", tools: memoryTools({ home: paths, write: false }) }),
+				createToolSearchExtension(),
+				...(options.extensions ?? []),
+			],
+			toolLimit,
+		),
 		promptExtension(paths),
 		reviser.extension,
 		automaticMaintenance(() => ({ root, harness }), options.revise === false ? undefined : reviser.task, softTokens),

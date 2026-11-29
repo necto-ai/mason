@@ -1,12 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { contentText } from "@earendil-works/pi-ai";
-import { AssistantEntry, createAgent } from "../../packages/mason-core/index.ts";
+import { AssistantEntry, createAgent, loadHomeConfig } from "../../packages/mason-core/index.ts";
 
 const { MASON_HOME, MASON_EVENT_FEED } = process.env;
 if (!MASON_HOME || !MASON_EVENT_FEED) throw new Error("Set MASON_HOME and MASON_EVENT_FEED");
 const feed = new URL(MASON_EVENT_FEED);
 const { agent } = await createAgent({
-	home: MASON_HOME,
+	...(await loadHomeConfig(MASON_HOME)),
 	faux: ["Calendar checked."],
 	extensions: [
 		{

@@ -5,19 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import {
-	createRegistry,
-	defineExtension,
-	defineTool,
-	Harness,
-	MemoryStorage,
-	type ToolExecutionApi,
-	type ToolRegistration,
-} from "@earendil-works/pi-durable";
-import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
-import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { defineExtension, defineTool, type ToolExecutionApi, type ToolRegistration } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
-import { createAgent } from "../index.ts";
+import { type AgentOptions, createAgent, loadHomeConfig } from "../index.ts";
 import { memoryTools, WRITE_MAX_BYTES } from "../src/agent-files.ts";
 import { ensureHome, type Home, home as homePaths } from "../src/home.ts";
 import {
@@ -29,9 +19,7 @@ import {
 	skillPath,
 	today,
 } from "../src/memory.ts";
-import { fauxModels } from "../src/models.ts";
 import { DEFAULT_SOUL } from "../src/prompt.ts";
-import { DECLARED_MAX, declareTools } from "../src/tools.ts";
 
 type Tools = ReadonlyMap<string, ToolRegistration>;
 
@@ -340,60 +328,60 @@ test("6. a write replaces the whole file, and the same write twice leaves the sa
 	});
 });
 
-test("7. the declared list stops at 12 and tool_search loads the deferred thirteenth", async () => {
+test("7. the initial declaration budget defaults to 12 and never hides tool_search", async () => {
 	await withHome(async (paths) => {
-		const extensions = declareTools([
-			CodingTools,
-			defineExtension({ name: "memory", tools: memoryTools({ home: paths, write: false }) }),
-			createToolSearchExtension(),
+		const extensions = [
 			defineExtension({
-				name: "fillers",
+				name: "extra",
 				tools: [
-					filler("filler_1", "Filler one."),
-					filler("filler_2", "Filler two."),
-					filler("filler_3", "Filler three."),
-					filler("filler_4", "Filler four."),
+					{ ...filler("hidden", "An explicitly deferred tool."), deferred: true },
+					...Array.from({ length: 4 }, (_, index) => filler(`filler_${index}`, "A filler tool.")),
+					filler("memory_archive", "Archives the agent's memory when it is old."),
 				],
 			}),
-			defineExtension({
-				name: "past",
-				tools: [filler("memory_archive", "Archives the agent's memory when it is old.")],
-			}),
-		]);
-		const declared = extensions.flatMap((extension) => extension.tools ?? []);
-		assert.equal(declared.length, DECLARED_MAX + 1);
-		assert.deepEqual(
-			declared.filter((tool) => tool.deferred === true).map((tool) => tool.name),
-			["memory_archive"],
-		);
+		];
+		const options = { home: paths.home, extensions, storage: "memory" } as const;
+		const names = async (config: AgentOptions) => {
+			const { agent } = await createAgent({ ...options, ...config, faux: true });
+			try {
+				const before = await agent.conversation.agent(BACKGROUND_CONTEXT);
+				assert.ok(before.deferred.some((tool) => tool.name === "hidden"));
+				return before.tools.map((tool) => tool.name);
+			} finally {
+				await agent.close();
+			}
+		};
+		const defaults = await names({});
+		assert.equal(defaults.length, 12);
+		assert.ok(defaults.includes("filler_3"));
+		assert.ok(!defaults.includes("memory_archive"));
+		assert.equal((await names({ tools: { maxDeclared: 20 } })).length, 13);
+		assert.deepEqual(await names({ tools: { maxDeclared: 1 } }), ["tool_search"]);
 
-		const registry = createRegistry();
-		for (const extension of extensions) registry.install(extension);
-		const { models, ref } = fauxModels([{ call: "tool_search", arguments: { query: "archive" } }, "loaded"]);
-		const harness = await Harness.open(new MemoryStorage(), { models, registry }, BACKGROUND_CONTEXT);
+		await writeFile(paths.settings, JSON.stringify({ tools: { maxDeclared: 1 } }));
+		const { agent } = await createAgent({
+			...options,
+			...(await loadHomeConfig(paths.home)),
+			faux: [{ call: "tool_search", arguments: { query: "archive", limit: 1 } }, "loaded"],
+		});
 		try {
-			harness.resume();
-			const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model: ref, cwd: paths.workspaceDir } });
-			const before = await root.agent(BACKGROUND_CONTEXT);
-			assert.equal(before.tools.length, DECLARED_MAX);
-			assert.equal(
-				before.tools.some((tool) => tool.name === "memory_archive"),
-				false,
-			);
+			await writeFile(paths.settings, JSON.stringify({ tools: { maxDeclared: 2 } }));
+			const before = await agent.conversation.agent(BACKGROUND_CONTEXT);
 			assert.deepEqual(
-				before.deferred.map((tool) => tool.name),
-				["memory_archive"],
+				before.tools.map((tool) => tool.name),
+				["tool_search"],
 			);
-			assert.ok(before.tools.some((tool) => tool.name === "tool_search"));
+			assert.equal((await names(await loadHomeConfig(paths.home))).length, 2);
 
-			const submission = await root.submit({ type: "input", content: "find the archive tool" }, BACKGROUND_CONTEXT);
-			const settled = await submission.wait(BACKGROUND_CONTEXT);
-			assert.equal(settled.status, "done");
-			const after = await root.agent(BACKGROUND_CONTEXT);
-			assert.equal(after.tools.length, DECLARED_MAX + 1);
-			assert.equal(after.tools.at(-1)?.name, "memory_archive");
+			const submission = await agent.submit("find the archive tool", "followUp");
+			assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
+			const after = await agent.conversation.agent(BACKGROUND_CONTEXT);
+			assert.deepEqual(
+				after.tools.map((tool) => tool.name),
+				["tool_search", "memory_archive"],
+			);
 		} finally {
-			await harness.close(BACKGROUND_CONTEXT);
+			await agent.close();
 		}
 	});
 });
