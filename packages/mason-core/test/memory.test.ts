@@ -267,7 +267,7 @@ test("9. fit is the one breakdown and the renderer never exceeds the section", a
 test("the prompt has one memory section, after cwd", async () => {
 	await withHome(async (paths) => {
 		await writeFile(paths.profile, "They are a boat builder.\n");
-		assert.deepEqual(promptSectionKeys(paths), ["soul", "tone", "cwd", "memory"]);
+		assert.deepEqual(promptSectionKeys(paths), ["soul", "tone", "cwd", "file-delivery", "memory"]);
 		const memorySection = promptSections(paths).find((entry) => entry.key === "memory");
 		assert.ok(memorySection !== undefined);
 		const text = await memorySection.render({} as PromptInput, BACKGROUND_CONTEXT);

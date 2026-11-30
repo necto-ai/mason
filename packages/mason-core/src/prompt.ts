@@ -16,6 +16,11 @@ export function promptSections(paths: Home): readonly PromptSection[] {
 		section("soul", async () => (await readHouseFile(paths.soul)) ?? DEFAULT_SOUL, { tag: false }),
 		section("tone", () => TONE),
 		section("cwd", (input) => input.env?.cwd),
+		section(
+			"file-delivery",
+			() =>
+				"To deliver a file, write it beneath workspace/out and include [file:out/<relative-path>] in your final answer. Use letters, digits, dots, underscores or hyphens in each path segment.",
+		),
 		section("memory", async () =>
 			render({
 				profile: await readHouseFile(paths.profile),

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+fixture=$(mktemp -d)
+server=''
+trap 'if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; fi; rm -rf "$fixture"' EXIT
+ssh-keygen -q -t ed25519 -N '' -f "$fixture/host"
+ssh-keygen -q -t ed25519 -N '' -f "$fixture/client"
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+printf '[127.0.0.1]:%s %s\n' "$port" "$(ssh-keygen -y -f "$fixture/host")" > "$fixture/known_hosts"
+{
+  printf 'Port %s\nListenAddress 127.0.0.1\nHostKey %s\nAuthorizedKeysFile %s\n' "$port" "$fixture/host" "$fixture/client.pub"
+  printf 'StrictModes no\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\n'
+} > "$fixture/sshd_config"
+{
+  printf 'Host mason-fixture\n  HostName 127.0.0.1\n  Port %s\n  User %s\n' "$port" "$(id -un)"
+  printf '  IdentityFile %s\n  UserKnownHostsFile %s\n' "$fixture/client" "$fixture/known_hosts"
+  printf '  StrictHostKeyChecking yes\n  BatchMode yes\n  IdentitiesOnly yes\n'
+} > "$fixture/ssh_config"
+"$(command -v sshd)" -D -e -f "$fixture/sshd_config" > "$fixture/sshd.log" 2>&1 &
+server=$!
+for (( i=0; i<30; i++ )); do
+  if ssh -F "$fixture/ssh_config" mason-fixture true 2>/dev/null; then
+    node ssh-files.mts "$fixture/ssh_config" mason-fixture
+    exit
+  fi
+  if ! kill -0 "$server" 2>/dev/null; then break; fi
+  sleep .1
+done
+printf 'Loopback sshd did not accept the fixture key.\n' >&2
+tee < "$fixture/sshd.log" >&2
+exit 1

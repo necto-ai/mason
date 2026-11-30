@@ -39,6 +39,39 @@ Use `agent.entries(limit?)` for an ascending transcript read (50 entries by defa
 view includes transcript entries and live, inbox, and usage documents. Always `await agent.close()` during shutdown.
 See [the terminal chat example](../../../examples/tui/main.mts) for a client that renders this view.
 
+## Transfer files
+
+```ts
+const upload = await agent.files.put({
+  name: "measurements.csv",
+  mediaType: "text/csv",
+  bytes: new TextEncoder().encode("voltage\n4.2\n"),
+});
+const submission = await agent.submit(`Summarize [file:${upload.id}]`, "followUp");
+```
+
+`put` returns `{ id, name, mediaType, size }` and stores a copy of the supplied `Uint8Array`. The media type
+is optional and defaults to `application/octet-stream`. Reference the exact ID in prose; Mason validates all
+distinct references before admitting the submission. It keeps the original markers in the transcript and
+substitutes verified device paths under `inbox/` only in model input. A file that cannot be staged later is
+shown to the model as `[file unavailable]`.
+
+An answer can explicitly attach a workspace file with `[file:out/<relative-path>]`. Each path segment must
+use only ASCII letters, digits, dots, underscores, or hyphens, and cannot be `.` or `..`. Inline and fenced
+code, Markdown links, and plain paths are not attachments. Symlinks and non-regular files are refused.
+
+A completed attachment is `[file pending]` until Mason has committed a resolution. Observe `agent.watch()`
+for `[file:<id>]` or `[file unavailable]` in the completed answer; `agent.entries()` uses the same projection.
+`submission.wait()` tells you the turn answered, not that its attachments are ready. Download with
+`await agent.files.get(id)`, which returns the metadata and `bytes`. It reads the answer's immutable snapshot,
+not the agent's current file. `FileTransferError.code` distinguishes `missing`, `expired`, `corrupt`, and
+`limit`. Expiry does not rewrite history or remove device copies. See [Configuration](configuration.md#file-transfer)
+for limits and device requirements.
+
+**File IDs are not authorization.** The embedding application must check whether a user may reference and
+retrieve each ID and supply its own transport. `agent.conversation` is the raw Pi interface; use `watch` and
+`entries` for the public attachment view. See the [offline file example](../../../examples/files/main.mts).
+
 Mason's default tools can inspect and edit the agent workspace. They run with the process's operating-system
 permissions; the workspace is not a sandbox. Load only trusted extensions and do not send sensitive conversation data
 to providers you do not trust. See [Extensions and tools](extensions-and-tools.md).

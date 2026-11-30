@@ -36,6 +36,7 @@ Paths are relative to the home directory:
 | `service/auth.json` | Provider credentials, read by Pi. |
 | `service/soul.md` | Agent instructions. |
 | `service/data/agent.sqlite` | Conversation state with default SQLite storage. |
+| `service/data/files.sqlite` | File snapshots and answer resolutions; file snapshots persist even with `storage: "memory"`. |
 | `agent/` | Profile, logs, and skills. Coding tools start in `agent/workspace/`. |
 
 If no settings file exists, `loadHomeConfig` seeds it with the default model. An existing settings file is never rewritten:
@@ -73,6 +74,24 @@ To change only this setting in `service/settings.json`, add the `tools` field al
 { "tools": { "maxDeclared": 8 } }
 ```
 
+## File transfer
+
+Set `files` in code when opening the agent. Each option takes a positive safe integer.
+
+| Option | Default | Meaning |
+| --- | ---: | --- |
+| `files.maxFileBytes` | 25 MiB | Largest upload, submitted attachment, or exported file (up to 256 MiB). |
+| `files.maxMessageFiles` | 10 | Most distinct references per message; repeat markers count once. |
+| `files.maxMessageBytes` | 100 MiB | Total bytes allowed across distinct files in a message. |
+| `files.retentionDays` | 90 | Days after storage before `files.get` reports expiry (up to 365,000). |
+
+Changing retention affects new snapshots only. Mason reclaims expired bytes at startup and periodically while open;
+it retains metadata so IDs in old answers still report expiry. File IDs and snapshots stay scoped to the agent home.
+
+Transfer uses the same Pi device as the tools. The device needs `python3` on `PATH` and POSIX descriptor-relative
+file operations to open each export path component without following symlinks. If the device cannot do this,
+Mason refuses the transfer rather than falling back to an unchecked read.
+
 ## Context and memory revision
 
 These are TypeScript options only. Tune them if maintenance runs too often or the agent reaches the model's
@@ -102,6 +121,7 @@ thresholds. See [the package entry point](../index.ts) for the full startup conf
 | `soul` | Code | Seed the instructions when the home has no soul file. Edit the existing soul file to change it. |
 | `storage` | Code | Use SQLite by default, or keep conversation state in memory. |
 | `faux` | Code | Use a scripted model for offline runs. |
+| `files` | Code | Set the file-transfer size, count, and retention limits. |
 | `maintenance`, `revise`, `revisionMaxTurns` | Code | Set context and revision policies. |
 | `extensions` | Code | Register [tools and services](extensions-and-tools.md). |
 | `eventFilter` | Code | Select a [Pi classifier for service events](extensions-and-tools.md#optional-event-filter). |
