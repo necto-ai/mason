@@ -182,9 +182,23 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const agentConfig = { model: ref, cwd: paths.workspaceDir, thinkingLevel: settings.thinking };
 	const root = await harness.root(BACKGROUND_CONTEXT, { agent: agentConfig });
 	await root.commit((tx) => configure(tx, root.id, agentConfig), BACKGROUND_CONTEXT);
+	// Capture completed answers even if their afterRun hook never executes.
+	harness.observeCommits({
+		advance({ changes }) {
+			for (const c of changes)
+				if (
+					c.type === "entry" &&
+					c.value.conversationId === root.id &&
+					changes.some(
+						(s) => s.type === "submission" && s.value.status === "done" && s.value.answer === c.value.id,
+					)
+				)
+					transfer.reserve(c.value);
+		},
+		end() {},
+	});
 	harness.resume();
 	const services = sources.length ? await startEvents(harness, root, sources, paths, filter) : undefined;
-
 	const agent: Agent = {
 		id: root.id,
 		conversation: root,

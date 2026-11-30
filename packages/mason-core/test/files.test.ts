@@ -247,28 +247,72 @@ test("tool results and continued answers do not export; a symlinked out director
 	const intermediate = "Continue [file:out/a]";
 	const { agent } = await createAgent({
 		home,
-		faux: [{ call: "bash", arguments: { command: "printf '[file:out/a]'" } }, intermediate, "Done [file:out/a]"],
+		faux: [
+			{ call: "bash", arguments: { command: "printf '[file:out/a]'" } },
+			intermediate,
+			"Done [file:out/a]",
+			"Again [file:out/a]",
+		],
 		extensions: [keepGoing],
 	});
 	try {
 		const out = join(workspace, "out");
-		await rename(out, `${out}-saved`);
-		await symlink(`${out}-saved`, out, "dir");
 		await writeFile(join(out, "a"), bytes);
 		const submission = await agent.submit("Export", "followUp");
 		assert.equal((await submission.wait(context())).status, "done");
 		await agent.conversation.waitForIdle(context());
 		const entries = await agent.entries();
 		assert.ok(entries.some((entry) => text(entry) === intermediate));
-		assert.equal(text(entries.at(-1)), "Done [file unavailable]");
+		assert.deepEqual((await agent.files.get(outboundId(String(text(entries.at(-1)))))).bytes, bytes);
+		await rename(out, `${out}-saved`);
+		await symlink(`${out}-saved`, out, "dir");
+		await agent.submit("Export again", "followUp");
+		await agent.conversation.waitForIdle(context());
+		assert.equal(text((await agent.entries()).at(-1)), "Again [file unavailable]");
 		const db = new DatabaseSync(dbPath);
 		try {
-			assert.equal(db.prepare("SELECT COUNT(*) AS n FROM answers").get()?.n, 1);
+			assert.equal(db.prepare("SELECT COUNT(*) AS n FROM answers").get()?.n, 2);
 		} finally {
 			db.close();
 		}
 	} finally {
 		await agent.close();
+	}
+});
+
+test("an export that fails before resolution is unavailable in live and reopened views", async (t) => {
+	const { home, workspace } = await fixture(t);
+	const exec = DatabaseSync.prototype.exec;
+	const fault = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+		if (sql === "BEGIN IMMEDIATE" && this.prepare("SELECT 1 FROM sqlite_master WHERE name = 'answers'").get()) {
+			throw new Error("fixture: failed to start the snapshot transaction");
+		}
+		return exec.call(this, sql);
+	});
+	const { agent } = await createAgent({ home, faux: ["Done [file:out/a]"] });
+	try {
+		await writeFile(join(workspace, "out", "a"), bytes);
+		const watch = await agent.watch(context());
+		const delivered = Promise.withResolvers<void>();
+		watch.start(async (call) => {
+			if (call.kind === "value" && text(call.value.entries.at(-1)) === "Done [file unavailable]")
+				delivered.resolve();
+		});
+		void watch.closed.then(() => delivered.reject(new Error("Missing unavailable frame")));
+		const submission = await agent.submit("Export", "followUp");
+		assert.equal((await submission.wait(context())).status, "done");
+		await delivered.promise;
+		assert.deepEqual(await agent.entries(), watch.value.entries);
+		await watch.stop();
+	} finally {
+		fault.mock.restore();
+		await agent.close();
+	}
+	const { agent: reopened } = await createAgent({ home, faux: true });
+	try {
+		assert.equal(text((await reopened.entries()).at(-1)), "Done [file unavailable]");
+	} finally {
+		await reopened.close();
 	}
 });
 

@@ -54,7 +54,8 @@ const submission = await agent.submit(`Summarize [file:${upload.id}]`, "followUp
 is optional and defaults to `application/octet-stream`. Reference the exact ID in prose; Mason validates all
 distinct references before admitting the submission. It keeps the original markers in the transcript and
 substitutes verified device paths under `inbox/` only in model input. A file that cannot be staged later is
-shown to the model as `[file unavailable]`.
+shown to the model as `[file unavailable]`. Attachment limits apply to each submitted message, even when
+several submissions arrive at the same model request.
 
 An answer can explicitly attach a workspace file with `[file:out/<relative-path>]`. Each path segment must
 use only ASCII letters, digits, dots, underscores, or hyphens, and cannot be `.` or `..`. Inline and fenced
@@ -69,8 +70,9 @@ not the agent's current file. `FileTransferError.code` distinguishes `missing`, 
 for limits and device requirements.
 
 **File IDs are not authorization.** The embedding application must check whether a user may reference and
-retrieve each ID and supply its own transport. `agent.conversation` is the raw Pi interface; use `watch` and
-`entries` for the public attachment view. See the [offline file example](../../../examples/files/main.mts).
+retrieve each ID and supply its own transport. A staged copy remains readable on the workspace device until it is manually removed. Use independent agent homes and
+workspaces for users who should not be able to read each other’s files. `agent.conversation` is the raw Pi interface;
+use `watch` and `entries` for the public attachment view. See the [offline file example](../../../examples/files/main.mts).
 
 Mason's default tools can inspect and edit the agent workspace. They run with the process's operating-system
 permissions; the workspace is not a sandbox. Load only trusted extensions and do not send sensitive conversation data

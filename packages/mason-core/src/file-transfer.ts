@@ -51,7 +51,6 @@ function markers(text: string) {
 
 const inputRefs = (text: string) => markers(text).filter((match) => uuid.test(match[1]!));
 const exportRefs = (text: string) => markers(text).filter((match) => match[1]!.startsWith("out/"));
-
 function substitute(text: string, refs: RegExpExecArray[], replace: (ref: string) => string) {
 	let result = "";
 	let start = 0;
@@ -131,8 +130,7 @@ export function fileTransfer(
 				remaining -= bytes?.length ?? 0;
 				snapshots.set(path, bytes);
 			}
-			store.finish(run.answer, snapshots);
-			return undefined;
+			return store.finish(run.answer, snapshots);
 		},
 	});
 
@@ -140,10 +138,11 @@ export function fileTransfer(
 		const answer = answerText(entry);
 		if (!answer) return entry;
 		const resolved = store.resolution(entry.id);
-		if (!resolved && (!run?.afterRun || run.taskId !== entry.byTaskId)) return entry;
+		const waiting = run?.afterRun && run.taskId === entry.byTaskId;
+		if (resolved === undefined && !waiting) return entry;
 		const replace = (path: string) => {
 			const id = resolved?.[path];
-			return id ? `[file:${id}]` : resolved ? unavailable : pending;
+			return id ? `[file:${id}]` : resolved || !waiting ? unavailable : pending;
 		};
 		const content = answer.content.map((part) =>
 			part.type === "text" ? { ...part, text: substitute(part.text, exportRefs(part.text), replace) } : part,
@@ -154,6 +153,7 @@ export function fileTransfer(
 	return {
 		extension: defineExtension({ name: "file-transfer", hooks: [hooks] }),
 		validate(text: string, context: Context) {
+			context.abortSignal?.throwIfAborted();
 			const ids = new Set(inputRefs(text).map((ref) => ref[1]!));
 			if (ids.size > limits.maxMessageFiles) throw new FileTransferError("limit", "Too many files in one message");
 			let size = 0;
@@ -165,25 +165,19 @@ export function fileTransfer(
 			}
 			if (size > limits.maxMessageBytes)
 				throw new FileTransferError("limit", "Attachments exceed the message byte limit");
-			for (const id of ids) {
-				context.abortSignal?.throwIfAborted();
-				store.read(id);
-			}
+			for (const id of ids) store.read(id);
 		},
 		project,
+		reserve(entry: EntryRecord) {
+			if (answerText(entry)?.content.some((p) => p.type === "text" && p.text.includes("[file:out/")))
+				store.reserve(entry.id);
+		},
 		watch(watch: WatchHandle<ConversationView>): WatchHandle<ConversationView> {
-			function view(raw: ConversationView, previous?: ConversationView) {
+			const view = (raw: ConversationView) => {
 				const run = raw.docs["pi.live"]?.run as LiveRun | undefined;
 				const entries = raw.entries.map((entry) => project(entry, run));
-				return {
-					...raw,
-					entries:
-						previous?.entries.length === entries.length &&
-						entries.every((entry, i) => entry === previous.entries[i])
-							? previous.entries
-							: entries,
-				};
-			}
+				return entries.every((entry, i) => entry === raw.entries[i]) ? raw : { ...raw, entries };
+			};
 			let value = view(watch.value);
 			return {
 				get value() {
@@ -194,7 +188,7 @@ export function fileTransfer(
 				start: (listener) =>
 					watch.start(async (call, context) => {
 						if (call.kind === "failed") return listener(call, context);
-						value = view(call.value, value);
+						value = view(call.value);
 						return listener({ ...call, value, ops: [["r", value as unknown as JsonValue]] }, context);
 					}),
 			};

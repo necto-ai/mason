@@ -19,7 +19,7 @@ export function promptSections(paths: Home): readonly PromptSection[] {
 		section(
 			"file-delivery",
 			() =>
-				"To deliver a file, write it beneath workspace/out and include [file:out/<relative-path>] in your final answer. Use letters, digits, dots, underscores or hyphens in each path segment.",
+				"To deliver a file, write it under out/ in your current directory and include [file:out/<relative-path>] in your final answer. Use letters, digits, dots, underscores or hyphens in each path segment.",
 		),
 		section("memory", async () =>
 			render({

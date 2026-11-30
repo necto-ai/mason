@@ -39,6 +39,7 @@ export class FileTransferError extends Error {
 
 export const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const mimeType = /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/;
 type FileRow = FileInfo & { expires: number; digest: string; actual: number | null };
 
 export function fileStore(path: string, limits: ReturnType<typeof fileLimits>, memory: boolean) {
@@ -51,7 +52,7 @@ export function fileStore(path: string, limits: ReturnType<typeof fileLimits>, m
 			id TEXT PRIMARY KEY, name TEXT NOT NULL, mediaType TEXT NOT NULL, size INTEGER NOT NULL,
 			expires INTEGER NOT NULL, digest TEXT NOT NULL, bytes BLOB
 		) STRICT;
-		CREATE ${memory ? "TEMP" : ""} TABLE IF NOT EXISTS answers (id INTEGER PRIMARY KEY, resolution TEXT NOT NULL) STRICT;
+		CREATE ${memory ? "TEMP" : ""} TABLE IF NOT EXISTS answers (id INTEGER PRIMARY KEY, resolution TEXT) STRICT;
 	`);
 	const insert = db.prepare("INSERT INTO files VALUES (?, ?, ?, ?, ?, ?, ?)");
 	const metadata = db.prepare(
@@ -59,11 +60,11 @@ export function fileStore(path: string, limits: ReturnType<typeof fileLimits>, m
 	);
 	const payload = db.prepare("SELECT bytes FROM files WHERE id = ?");
 	const answer = db.prepare("SELECT resolution FROM answers WHERE id = ?");
-	const resolve = db.prepare("INSERT INTO answers VALUES (?, ?)");
+	const reserve = db.prepare("INSERT OR IGNORE INTO answers VALUES (?, NULL)");
+	const resolve = db.prepare("INSERT OR REPLACE INTO answers VALUES (?, ?)");
 	const expire = db.prepare("UPDATE files SET bytes = NULL WHERE expires <= ? AND bytes IS NOT NULL");
 	const sweep = () => expire.run(Date.now());
 	sweep();
-	let closed = false;
 	const timer = setInterval(() => {
 		try {
 			sweep();
@@ -96,33 +97,26 @@ export function fileStore(path: string, limits: ReturnType<typeof fileLimits>, m
 	return {
 		async put({ name, mediaType = "application/octet-stream", bytes }: FileUpload): Promise<FileInfo> {
 			if (typeof name !== "string" || !name.trim() || name.length > 1024 || /[\p{Cc}]/u.test(name))
-				throw new TypeError(
-					"Expected a nonempty display name of at most 1024 characters without control characters",
-				);
-			if (
-				typeof mediaType !== "string" ||
-				!/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(mediaType) ||
-				mediaType.length > 255
-			)
+				throw new TypeError("Expected a display name of 1–1024 characters without controls");
+			if (typeof mediaType !== "string" || mediaType.length > 255 || !mimeType.test(mediaType))
 				throw new TypeError("Expected a MIME media type without parameters");
 			if (!(bytes instanceof Uint8Array)) throw new TypeError("File bytes must be a Uint8Array");
 			if (bytes.byteLength > limits.maxFileBytes)
 				throw new FileTransferError("limit", "Upload exceeds the per-file limit");
 			return store(name, new Uint8Array(bytes), mediaType);
 		},
-		async get(id: string): Promise<StoredFile> {
-			return read(id);
-		},
+		get: async (id: string) => read(id),
 		info,
 		read,
-		resolution(id: number): Record<string, string | null> | undefined {
+		reserve: (id: number) => reserve.run(id),
+		resolution(id: number): Record<string, string | null> | null | undefined {
 			const row = answer.get(id);
-			return row && JSON.parse(row.resolution as string);
+			return row?.resolution === null ? null : row && JSON.parse(row.resolution as string);
 		},
-		finish(id: number, refs: ReadonlyMap<string, Uint8Array | undefined>) {
+		finish(id: number, refs: ReadonlyMap<string, Uint8Array | undefined>): undefined {
 			db.exec("BEGIN IMMEDIATE");
 			try {
-				if (!answer.get(id)) {
+				if (!answer.get(id)?.resolution) {
 					const resolved: Record<string, string | null> = {};
 					for (const [path, bytes] of refs)
 						resolved[path] = bytes ? store(path.split("/").at(-1)!, bytes).id : null;
@@ -135,8 +129,7 @@ export function fileStore(path: string, limits: ReturnType<typeof fileLimits>, m
 			}
 		},
 		close() {
-			if (closed) return;
-			closed = true;
+			if (!db.isOpen) return;
 			clearInterval(timer);
 			db.close();
 		},
