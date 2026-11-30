@@ -13,7 +13,8 @@ import * as Mason from "../../packages/mason-core/index.ts";
 
 initTheme();
 const home = process.env.MASON_HOME ?? join(homedir(), ".mason", "tui");
-const { agent, settings } = await Mason.createAgent(await Mason.loadHomeConfig(home));
+const config = await Mason.loadHomeConfig(home, { extensions: process.argv.includes("--extensions") });
+const { agent, settings } = await Mason.createAgent(config);
 
 const tui = new TuiMainScreen(new ProcessTerminal());
 const transcript = new Container();

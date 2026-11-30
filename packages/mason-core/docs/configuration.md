@@ -35,6 +35,7 @@ Paths are relative to the home directory:
 | `service/data/models.json` | Provider endpoints and model definitions, in [Pi's catalog format](https://github.com/earendil-works/pi/blob/v1.5.0/packages/coding-agent/docs/models-configuration.md). |
 | `service/auth.json` | Provider credentials, read by Pi. |
 | `service/soul.md` | Agent instructions. |
+| `service/extensions/` | Trusted executable extensions, loaded only when the host opts in. |
 | `service/data/agent.sqlite` | Conversation state with default SQLite storage. |
 | `service/data/files.sqlite` | File snapshots and answer resolutions; file snapshots persist even with `storage: "memory"`. |
 | `agent/` | Profile, logs, and skills. Coding tools start in `agent/workspace/`. |
@@ -123,7 +124,7 @@ thresholds. See [the package entry point](../index.ts) for the full startup conf
 | `faux` | Code | Use a scripted model for offline runs. |
 | `files` | Code | Set the file-transfer size, count, and retention limits. |
 | `maintenance`, `revise`, `revisionMaxTurns` | Code | Set context and revision policies. |
-| `extensions` | Code | Register [tools and services](extensions-and-tools.md). |
+| `extensions` | Code or trusted home modules | Register [tools and services](extensions-and-tools.md#extensions-from-a-home). |
 | `eventFilter` | Code | Select a [Pi classifier for service events](extensions-and-tools.md#optional-event-filter). |
 
 Keep credentials out of `settings.json`. For example, set a catalog entry's `apiKey` to `"$PROVIDER_API_KEY"`

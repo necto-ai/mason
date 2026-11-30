@@ -1,5 +1,8 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { type MasonExtension, sourceName } from "./events.ts";
 import { defaultHome, home } from "./home.ts";
 import { DEFAULT_MODEL_SETTINGS, modelSettings } from "./models.ts";
 import { declaredToolLimit, type ToolsOptions } from "./tools.ts";
@@ -15,8 +18,52 @@ function record(value: unknown, label: string, keys: readonly string[]): Record<
 	return fields;
 }
 
-/** Load startup settings from a standard home, seeding the settings file if missing. */
-export async function loadHomeConfig(rootPath = defaultHome()) {
+export const extensionFiles = new WeakMap<MasonExtension, string>();
+
+async function loadExtensions(dir: string): Promise<MasonExtension[]> {
+	await mkdir(dir, { recursive: true, mode: 0o700 });
+	const files = (await readdir(dir, { withFileTypes: true }))
+		.filter((entry) => entry.isFile() && /\.(mjs|mts)$/.test(entry.name))
+		.map((entry) => entry.name)
+		.sort();
+	const extensions = new Map<string, MasonExtension>();
+	for (const name of files) {
+		const file = join(dir, name);
+		try {
+			const { default: extension } = await import(pathToFileURL(file).href);
+			if (
+				!extension ||
+				typeof extension !== "object" ||
+				typeof extension.name !== "string" ||
+				!extension.name.trim()
+			)
+				throw new TypeError("Expected a MasonExtension default export with a non-empty name");
+			for (const key of ["tools", "sections", "hooks", "wraps", "tasks", "services"]) {
+				const items = extension[key];
+				if (
+					items !== undefined &&
+					(!Array.isArray(items) || items.some((item) => !item || typeof item !== "object"))
+				)
+					throw new TypeError(`Expected ${key} to be an array of registrations`);
+			}
+			for (const source of extension.services ?? []) {
+				if (typeof source.name !== "string" || !sourceName.test(source.name) || typeof source.run !== "function")
+					throw new TypeError("Expected each service to have a valid name and a run function");
+			}
+			const previous = extensions.get(extension.name);
+			if (previous)
+				throw new Error(`Duplicate extension "${extension.name}" (also in ${extensionFiles.get(previous)})`);
+			extensionFiles.set(extension, file);
+			extensions.set(extension.name, extension);
+		} catch (cause) {
+			throw new Error(`${file}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+		}
+	}
+	return [...extensions.values()];
+}
+
+/** Load home settings, and import trusted local code only with an explicit opt-in. */
+export async function loadHomeConfig(rootPath = defaultHome(), options: { readonly extensions?: boolean } = {}) {
 	const { settings: path, serviceDir } = home(rootPath);
 	if (!existsSync(path)) {
 		await mkdir(serviceDir, { recursive: true, mode: 0o700 });
@@ -41,5 +88,6 @@ export async function loadHomeConfig(rootPath = defaultHome()) {
 		const fields = record(root.tools, `${path}: tools`, ["maxDeclared"]);
 		if (fields.maxDeclared !== undefined) tools = { maxDeclared: declaredToolLimit(fields, `${path}: `) };
 	}
-	return { home: rootPath, model, ...(tools && { tools }) };
+	const extensions = options.extensions === true ? await loadExtensions(join(serviceDir, "extensions")) : undefined;
+	return { home: rootPath, model, ...(tools && { tools }), ...(extensions && { extensions }) };
 }

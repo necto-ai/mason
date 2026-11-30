@@ -26,6 +26,28 @@ Extensions are supplied to Mason at startup through `createAgent({ extensions: [
 for hooks and tool details. See the runnable [offline custom-tool example](../../../examples/custom-tool/main.mts) for
 Mason integration.
 
+## Extensions from a home
+
+The host can also explicitly opt in to running trusted local code:
+
+```ts
+const config = await loadHomeConfig(home, { extensions: true });
+const { agent } = await createAgent(config);
+```
+
+This creates an empty `service/extensions/` directory if needed. Put a regular `.mjs` or `.mts` file directly in it
+and default-export one `MasonExtension` (for example, `export default extension` using the definition above).
+Mason imports files in filename order without following symlink entries or scanning subdirectories. Node resolves
+imports from the file's location, so dependencies must already be reachable from there. Restart the process after
+editing code; Node caches imports, so module-level state may be shared by agents in the same process.
+
+Only enable this for homes controlled by someone you trust to run code as the host. Plain `loadHomeConfig(home)`
+reads JSON only, and `createAgent({ home })` does not load either settings or extensions from disk. Built-ins
+stay in Mason. To add inline extensions too, pass `extensions: [...(config.extensions ?? []), myExtension]` along
+with the rest of `config`. A name conflict involving a file extension is an error, not an override.
+
+To opt in for the repository TUI, run `npm run tui --prefix packages/mason-core -- --extensions`.
+
 ## Tool discovery
 
 Tools outside the initial declaration budget are deferred, not disabled. The model can find and load them with
