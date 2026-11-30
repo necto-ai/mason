@@ -71,14 +71,9 @@ export async function ensureCatalog(paths: Home): Promise<void> {
  * pi's model runtime over the registry and the credentials, with the two questions answered before a turn rather than
  * during one: the chosen model is in the catalog, and the chosen thinking level is one it supports.
  */
-export async function connectModels(settings: ModelSettings, paths: Home): Promise<ChatModels> {
+export async function connectModels(settings: ModelSettings, paths: Home) {
 	const modelsPath = catalogPath(paths);
-	const models = await ModelRuntime.create({
-		allowModelNetwork: false,
-		authPath: paths.auth,
-		modelsPath,
-		refreshOnCreate: false,
-	});
+	const models = await openModelRuntime(paths);
 	const model = models.getModel(settings.provider, settings.model);
 	if (model === undefined) {
 		const available = models.getModels(settings.provider).map((entry) => entry.id);
@@ -93,6 +88,15 @@ export async function connectModels(settings: ModelSettings, paths: Home): Promi
 		);
 	}
 	return { models, ref: { provider: settings.provider, modelId: settings.model } };
+}
+
+export function openModelRuntime(paths: Home): Promise<ModelRuntime> {
+	return ModelRuntime.create({
+		allowModelNetwork: false,
+		authPath: paths.auth,
+		modelsPath: catalogPath(paths),
+		refreshOnCreate: false,
+	});
 }
 
 /** One scripted faux reply: words, or a tool call the model makes. */

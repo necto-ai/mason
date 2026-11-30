@@ -1,16 +1,35 @@
+import { readFileSync } from "node:fs";
 import { BACKGROUND_CONTEXT as background, withAbortSignal } from "@earendil-works/chord/context";
 import type * as Pi from "@earendil-works/pi-durable";
 import { defineDoc, defineEntry } from "@earendil-works/pi-durable";
+import { eventFile, replaceFile } from "./agent-files.ts";
+import type { EventFilter } from "./event-filter.ts";
+import type { Home } from "./home.ts";
+import { today } from "./memory.ts";
 
 export type ServiceEvent = { readonly id: string; readonly kind: string; readonly summary: string };
-type Receipt = ServiceEvent & { readonly source: string; readonly at: number };
-export type ClassifyEvent = (event: Receipt, signal: AbortSignal) => Promise<"wake" | "logOnly">;
+export type Receipt = ServiceEvent & { readonly source: string; readonly at: number };
+export const sourceName = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+export function validateEvent({ id, kind, summary }: ServiceEvent) {
+	if ([id, kind, summary].some((s, i) => typeof s !== "string" || !s.trim() || s.length > [256, 64, 1024][i]!))
+		throw new TypeError("Invalid service event");
+}
+
+function project(home: Home, event: Receipt) {
+	const { real, info } = eventFile(home, `log/${today(new Date(event.at))}.events.json`);
+	// shortcut: rewrites one receipt day's JSON, change the projection format if daily volume makes this expensive.
+	const events: Receipt[] = info ? JSON.parse(readFileSync(real, "utf8")) : [];
+	if (!events.some(({ source, id }) => source === event.source && id === event.id)) {
+		replaceFile(real, `${JSON.stringify([...events, event], null, 2)}\n`);
+	}
+}
 type SourceContext = { signal: AbortSignal; emit(event: ServiceEvent): Promise<void> };
 type Source = { readonly name: string; run(context: SourceContext): Promise<void> };
 export type MasonExtension = Pi.Extension & { readonly services?: readonly Source[] };
 
 const Receipt = defineEntry<Receipt>("mason.event-received");
-const State = defineDoc<{ journal?: Pi.ConversationId; through?: Pi.EntryId }>({
+const State = defineDoc<{ journal?: Pi.ConversationId; through?: Pi.EntryId; pendingLog?: Pi.EntryId }>({
 	kind: "mason.events",
 	version: 1,
 	scope: "session",
@@ -22,12 +41,13 @@ export async function startEvents(
 	harness: Pi.Harness,
 	root: Pi.Conversation,
 	sources: readonly Source[],
-	classify?: ClassifyEvent,
+	home: Home,
+	filter?: EventFilter,
 ) {
 	const state = await root.commit(async (tx) => {
 		const doc = await tx.doc(State);
 		doc.journal ??= (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
-		return { journal: doc.journal, through: doc.through };
+		return { journal: doc.journal, through: doc.through, pendingLog: doc.pendingLog };
 	}, background);
 	const journal = (await harness.conversation(state.journal, background))!;
 	const abort = new AbortController();
@@ -49,18 +69,19 @@ export async function startEvents(
 				continue;
 			}
 			for (const { id, event } of receipts) {
-				const deadline = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
-				const timeout = new Promise<undefined>((resolve) => {
-					deadline.addEventListener("abort", () => resolve(undefined), { once: true });
-				});
-				const result = Promise.resolve()
-					.then(() => classify?.(event, deadline))
-					.catch(() => undefined);
-				const verdict = await Promise.race([result, timeout]);
+				const verdict = id === state.pendingLog ? "log" : await filter?.live(event, signal).catch(() => undefined);
 				signal.throwIfAborted();
+				if (verdict === "log") {
+					// Pin the verdict before touching disk, so replay cannot both log and wake the receipt.
+					if (id !== state.pendingLog)
+						await root.commit(async (tx) => {
+							(await tx.doc(State)).pendingLog = id;
+						}, context);
+					project(home, event);
+				}
 				await root.commit(async (tx) => {
 					const submissionId =
-						verdict === "logOnly"
+						verdict === "log"
 							? undefined
 							: await root.submit(tx, {
 									type: "input",
@@ -73,11 +94,13 @@ export async function startEvents(
 						kind: "mason.event-decision",
 						data: {
 							id,
-							verdict: verdict === "wake" || verdict === "logOnly" ? verdict : "bypassed",
+							verdict: verdict ?? "bypassed",
 							submissionId: submissionId ?? null,
 						},
 					});
-					(await tx.doc(State)).through = id;
+					const doc = await tx.doc(State);
+					doc.through = id;
+					delete doc.pendingLog;
 				}, context);
 				through = id;
 			}
@@ -93,10 +116,8 @@ export async function startEvents(
 				signal,
 				async emit({ id, kind, summary }) {
 					signal.throwIfAborted();
-					const fields = [id, kind, summary];
-					if (fields.some((s, i) => typeof s !== "string" || !s.trim() || s.length > [256, 64, 1024][i]!))
-						throw new TypeError("Invalid service event");
 					const data = { id, kind, summary, source: name, at: Date.now() };
+					validateEvent(data);
 					await journal.submit(
 						{ type: "write", requestId: JSON.stringify([name, id]), entry: { kind: Receipt.kind, data } },
 						context,

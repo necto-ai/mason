@@ -33,22 +33,36 @@ Tools outside the initial declaration budget are deferred, not disabled. The mod
 
 ## Service events
 
-An extension may also expose `services`, long-running producers that emit bounded events. Mason stores event receipts
-separately and optionally classifies each event as `"wake"` or `"logOnly"`. A wake submits the event to the agent as
-untrusted data; a log-only result records it without interrupting the conversation. If classification throws, is
-omitted, or times out, Mason passes the event through to the agent. Emit only data that is safe to include in a
-conversation sent to the configured model.
+An extension may also expose `services`, long-running producers that emit bounded events. Mason journals receipts
+separately from chat and delivers events to the conversation as untrusted data by default. Emit only data that is safe
+to send to the configured chat model and, if enabled, to the classifier.
 
 Give each source a unique name, reuse stable event IDs on reconnect, and stop when its signal aborts. An awaited
 `emit` confirms the journal write, not a classifier verdict or agent reply. Read receipts and decisions separately
 from chat through `agent.eventJournal`.
 
-The [service event example](../../../examples/events/main.mts) shows a polling producer and classifier. From a
-[prepared checkout](getting-started.md), set `MASON_HOME` to a demo home and `MASON_EVENT_FEED` to a trusted URL
-serving a JSON array of `{id, kind, summary}` records, then run:
+### Optional event filter
+
+Set `eventFilter: { provider: "typesafe", model: "jev-latest" }` in `createAgent` and put non-blank routing rules in
+`agent/event-filter.txt` (up to 32 KiB). Select a text classifier from Pi's catalog and configure its credentials through
+Pi, separately from the chat model. Mason checks the selection and prompt at startup. With no filter, or if it fails,
+times out, or yields no usable decision, Mason delivers the event and journals `bypassed`.
+
+A `wake` joins the conversation. A `log` instead goes into the local receipt day's `agent/log/YYYY-MM-DD.events.json`,
+an array of event receipts beside the unchanged Markdown log. The internal journal remains the source for replay.
+A projection error stops delivery until reopen rather than dropping a receipt.
+
+With the filter active, memory revision can read these files and edit the prompt. It invents a few temporary `log`
+and `wake` examples and tries its rules in Code Mode using the live classifier. A test doesn't route events or save
+anything. Only an explicit edit changes the rules, and the next event reads the updated file.
+
+The [service event example](../../../examples/events/main.mts) uses faux chat and a Pi classifier. From a
+[prepared checkout](getting-started.md), set `MASON_HOME` to a demo home with classifier credentials (the default is
+`typesafe/jev-latest`; override with `MASON_EVENT_CLASSIFIER_PROVIDER` and `MASON_EVENT_CLASSIFIER_MODEL`). Point
+`MASON_EVENT_FEED` at a trusted URL serving an array of `{id, kind, summary}` records, then run:
 
 ```sh
+mkdir -p "$MASON_HOME/agent"
+printf '%s\n' 'Wake on appointment.changed; log other kinds.' > "$MASON_HOME/agent/event-filter.txt"
 node --experimental-strip-types examples/events/main.mts
 ```
-
-`appointment.changed` wakes the example agent; other kinds are logged.

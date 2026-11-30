@@ -24,7 +24,8 @@ import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-searc
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { memoryTools } from "./src/agent-files.ts";
 import { localDevice } from "./src/device.ts";
-import { type ClassifyEvent, type MasonExtension, startEvents } from "./src/events.ts";
+import { type EventFilterOptions, openEventFilter } from "./src/event-filter.ts";
+import { type MasonExtension, sourceName, startEvents } from "./src/events.ts";
 import { defaultHome, ensureHome, home as homePaths } from "./src/home.ts";
 import {
 	automaticMaintenance,
@@ -39,6 +40,7 @@ import {
 	fauxModels,
 	type ModelSettings,
 	modelSettings,
+	openModelRuntime,
 } from "./src/models.ts";
 import { DEFAULT_SOUL, promptExtension } from "./src/prompt.ts";
 import { revision } from "./src/revision.ts";
@@ -58,7 +60,8 @@ export type {
 	WatchHandle,
 } from "@earendil-works/pi-durable";
 export { AssistantEntry, ResetEntry, SystemEntry, ToolResultEntry, UserEntry } from "@earendil-works/pi-durable";
-export type { ClassifyEvent, MasonExtension, ServiceEvent } from "./src/events.ts";
+export type { EventFilterOptions } from "./src/event-filter.ts";
+export type { MasonExtension, ServiceEvent } from "./src/events.ts";
 export type { FauxStep, ModelSettings } from "./src/models.ts";
 export { loadHomeConfig } from "./src/settings.ts";
 
@@ -76,7 +79,7 @@ export interface AgentOptions {
 	readonly maintenance?: MaintenanceOptions;
 	readonly storage?: "sqlite" | "memory";
 	readonly extensions?: readonly MasonExtension[];
-	readonly classifyEvent?: ClassifyEvent;
+	readonly eventFilter?: EventFilterOptions;
 }
 
 export type AgentView = ConversationView & {
@@ -111,13 +114,15 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	await ensureHome(paths, options.soul ?? DEFAULT_SOUL);
 	await ensureCatalog(paths);
 
-	const { models, ref } =
-		options.faux === undefined || options.faux === false
-			? await connectModels(settings, paths)
-			: fauxModels(options.faux === true ? undefined : options.faux);
+	const live = options.faux === undefined || options.faux === false ? await connectModels(settings, paths) : undefined;
+	const { models, ref } = live ?? fauxModels(typeof options.faux === "object" ? options.faux : undefined);
+	const filter =
+		options.eventFilter === undefined
+			? undefined
+			: await openEventFilter(paths, live?.models ?? (await openModelRuntime(paths)), options.eventFilter);
 	const sources = options.extensions?.flatMap((extension) => extension.services ?? []) ?? [];
 	if (
-		sources.some(({ name }) => !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(name)) ||
+		sources.some(({ name }) => !sourceName.test(name)) ||
 		new Set(sources.map(({ name }) => name)).size !== sources.length
 	)
 		throw new TypeError("Service source names must be unique and use lowercase letters, numbers, or ._-");
@@ -126,7 +131,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		throw new RangeError("The configured model must declare a positive context window");
 	const { softTokens, compaction } = maintenancePolicy(limits, model.contextWindow);
 	const registry = createRegistry();
-	const reviser = revision(paths, registry, revisionMaxTurns);
+	const reviser = revision(paths, registry, revisionMaxTurns, filter);
 	const extensions = [
 		...declareTools(
 			[
@@ -167,7 +172,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const root = await harness.root(BACKGROUND_CONTEXT, { agent: agentConfig });
 	await root.commit((tx) => configure(tx, root.id, agentConfig), BACKGROUND_CONTEXT);
 	harness.resume();
-	const services = sources.length ? await startEvents(harness, root, sources, options.classifyEvent) : undefined;
+	const services = sources.length ? await startEvents(harness, root, sources, paths, filter) : undefined;
 
 	const agent: Agent = {
 		id: root.id,

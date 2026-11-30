@@ -38,12 +38,9 @@ source. Only emit bounded, normalized data of kinds the source may use to wake t
 acknowledges the journal write, not a verdict or reply. Reuse stable IDs on reconnect. Exclude credentials, arbitrary vendor
 text, and echoes of the agent's own writes. An event grants no tool permissions.
 
-`classifyEvent(event, signal)` returns `wake` or `logOnly`. An absent, failed, or timed-out classifier passes the event through
-and records `bypassed`. Mason submits each delivered event as a steer; pending steers are appended together at the next
-turn boundary. Follow-up submissions remain one at a time. `agent.eventJournal?.entries(...)` reads receipts and decisions separately
-from chat. `examples/events/main.mts` runs a polling source with a faux chat model and an example classifier. Run it with
-`MASON_HOME=$(mktemp -d) MASON_EVENT_FEED=<trusted-url> node --experimental-strip-types examples/events/main.mts`;
-the feed returns a JSON array of `{id, kind, summary}`. `appointment.changed` wakes the demo agent; other kinds are logged.
+Mason delivers waking events as steers; pending steers are appended together at the next turn boundary. Follow-up
+submissions remain one at a time. See the [service event guide](packages/mason-core/docs/extensions-and-tools.md#service-events)
+for the optional filter, journal, and runnable example.
 
 ## The shape
 
