@@ -11,6 +11,7 @@ import {
 	type EntryRecord,
 	Harness,
 	type InboxState,
+	LiveDoc,
 	type LiveState,
 	MemoryStorage,
 	type Submission,
@@ -26,6 +27,8 @@ import { memoryTools } from "./src/agent-files.ts";
 import { localDevice } from "./src/device.ts";
 import { type EventFilterOptions, openEventFilter } from "./src/event-filter.ts";
 import { type MasonExtension, sourceName, startEvents } from "./src/events.ts";
+import { type FileOptions, fileLimits, fileStore } from "./src/file-store.ts";
+import { fileTransfer } from "./src/file-transfer.ts";
 import { defaultHome, ensureHome, home as homePaths } from "./src/home.ts";
 import {
 	automaticMaintenance,
@@ -62,6 +65,8 @@ export type {
 export { AssistantEntry, ResetEntry, SystemEntry, ToolResultEntry, UserEntry } from "@earendil-works/pi-durable";
 export type { EventFilterOptions } from "./src/event-filter.ts";
 export type { MasonExtension, ServiceEvent } from "./src/events.ts";
+export type { FileInfo, FileOptions, FileUpload, StoredFile } from "./src/file-store.ts";
+export { FileTransferError } from "./src/file-store.ts";
 export type { FauxStep, ModelSettings } from "./src/models.ts";
 export { loadHomeConfig } from "./src/settings.ts";
 
@@ -77,6 +82,7 @@ export interface AgentOptions {
 	/** Maximum model turns per revision. Defaults to 20. */
 	readonly revisionMaxTurns?: number;
 	readonly maintenance?: MaintenanceOptions;
+	readonly files?: FileOptions;
 	readonly storage?: "sqlite" | "memory";
 	readonly extensions?: readonly MasonExtension[];
 	readonly eventFilter?: EventFilterOptions;
@@ -94,6 +100,7 @@ export interface Agent {
 	readonly id: ConversationId;
 	readonly conversation: Conversation;
 	readonly eventJournal?: Pick<Conversation, "entries">;
+	readonly files: Pick<ReturnType<typeof fileStore>, "put" | "get">;
 	/** Admit input without waiting: steer at the next tool or final boundary, or follow up after the run. */
 	submit(text: string, mode: "followUp" | "steer", context?: Context): Promise<Submission>;
 	entries(limit?: number, context?: Context): Promise<readonly EntryRecord[]>;
@@ -107,6 +114,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const settings = modelSettings(options.model);
 	const toolLimit = declaredToolLimit(options.tools);
 	const limits = maintenanceLimits(options.maintenance);
+	const transferLimits = fileLimits(options.files);
 	const revisionMaxTurns = options.revisionMaxTurns === undefined ? 20 : options.revisionMaxTurns;
 	if (!Number.isSafeInteger(revisionMaxTurns) || revisionMaxTurns < 1)
 		throw new RangeError("revisionMaxTurns must be a positive integer");
@@ -132,7 +140,11 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const { softTokens, compaction } = maintenancePolicy(limits, model.contextWindow);
 	const registry = createRegistry();
 	const reviser = revision(paths, registry, revisionMaxTurns, filter);
+	const device = localDevice(paths.workspaceDir);
+	const files = fileStore(join(paths.dataDir, "files.sqlite"), transferLimits, options.storage === "memory");
+	const transfer = fileTransfer(files, transferLimits, device.env, (id) => id === root.id);
 	const extensions = [
+		transfer.extension,
 		...declareTools(
 			[
 				CodingTools,
@@ -147,7 +159,6 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		automaticMaintenance(() => ({ root, harness }), options.revise === false ? undefined : reviser.task, softTokens),
 	];
 	for (const extension of extensions) registry.install(extension);
-	const device = localDevice(paths.workspaceDir);
 	const storage =
 		options.storage === "memory"
 			? new MemoryStorage()
@@ -171,19 +182,37 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const agentConfig = { model: ref, cwd: paths.workspaceDir, thinkingLevel: settings.thinking };
 	const root = await harness.root(BACKGROUND_CONTEXT, { agent: agentConfig });
 	await root.commit((tx) => configure(tx, root.id, agentConfig), BACKGROUND_CONTEXT);
+	// Capture completed answers even if their afterRun hook never executes.
+	harness.observeCommits({
+		advance({ changes }) {
+			for (const c of changes)
+				if (
+					c.type === "entry" &&
+					c.value.conversationId === root.id &&
+					changes.some(
+						(s) => s.type === "submission" && s.value.status === "done" && s.value.answer === c.value.id,
+					)
+				)
+					transfer.reserve(c.value);
+		},
+		end() {},
+	});
 	harness.resume();
 	const services = sources.length ? await startEvents(harness, root, sources, paths, filter) : undefined;
-
 	const agent: Agent = {
 		id: root.id,
 		conversation: root,
 		eventJournal: services?.journal,
+		files: { put: files.put, get: files.get },
 		async submit(text, mode, context = BACKGROUND_CONTEXT) {
 			if (mode !== "followUp" && mode !== "steer") throw new TypeError("Expected submission mode followUp or steer");
+			transfer.validate(text, context);
 			return root.submit({ type: "input", content: text, requestId: randomUUID(), whenBusy: mode }, context);
 		},
 		async entries(limit = 50, context = BACKGROUND_CONTEXT) {
-			return (await root.entries({ order: "ascending" }, limit, undefined, context)).items;
+			const { items } = await root.entries({ order: "ascending" }, limit, undefined, context);
+			const run = (await harness.snapshot(LiveDoc, root.id, context))?.run;
+			return items.map((entry) => transfer.project(entry, run));
 		},
 		compact(context = BACKGROUND_CONTEXT) {
 			return root.compact(undefined, context);
@@ -194,13 +223,17 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 				context,
 			);
 		},
-		watch(context = BACKGROUND_CONTEXT) {
-			return root.watch(context);
+		async watch(context = BACKGROUND_CONTEXT) {
+			return transfer.watch(await root.watch(context));
 		},
 		async close(context = BACKGROUND_CONTEXT) {
 			await services?.close();
-			await harness.close(context);
-			device.close();
+			try {
+				await harness.close(context);
+			} finally {
+				files.close();
+				device.close();
+			}
 		},
 	};
 	return { agent, settings };

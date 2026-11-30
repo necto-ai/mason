@@ -46,7 +46,6 @@ export async function ensureHome(paths: Home, soul: string): Promise<void> {
 		paths.logDir,
 		paths.skillsDir,
 		paths.workspaceDir,
-		join(paths.workspaceDir, "out"),
 		paths.serviceDir,
 		paths.dataDir,
 	];
@@ -54,6 +53,9 @@ export async function ensureHome(paths: Home, soul: string): Promise<void> {
 		await mkdir(directory, { recursive: true, mode: 0o700 });
 		await chmod(directory, 0o700).catch(() => undefined);
 	}
+	await mkdir(join(paths.workspaceDir, "out"), { mode: 0o700 }).catch((error) => {
+		if (error.code !== "EEXIST") throw error;
+	});
 	if (!existsSync(paths.soul)) await writeFile(paths.soul, `${soul}\n`, { encoding: "utf8", mode: 0o600 });
 }
 

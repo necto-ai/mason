@@ -26,6 +26,16 @@ suite, the compiler and the linter are the other three, and CI runs all of them 
 its build by reading `ldd --version`, which on NixOS reports glibc. So the launcher reaches for a binary the install did
 not fetch.
 
+The file-transfer example and real SSH fixture run separately from `check`:
+
+```sh
+node examples/files/main.mts
+bash packages/mason-core/test/ssh-files.sh
+```
+
+These use `python3`. The SSH check also needs OpenSSH (client, key generator, and a server that can run on loopback
+as the current user). It creates temporary keys, starts an isolated daemon, and transfers 25 MiB over that connection.
+
 ## Startup configuration
 
 See the [configuration guide](packages/mason-core/docs/configuration.md) for the home layout and supported options.
