@@ -61,9 +61,8 @@ examples/    complete agents; the TUI is the main one
 scripts/     the offline check and other operator commands
 ```
 
-Two budgets hold the shape: `packages/mason-core/` stays at or under 2,000 lines, and every example at or under
-100. The example is the proof that the interface is simple: if a complete agent needs more than a hundred lines, the
-change belongs in the package.
+See [AGENTS.md](AGENTS.md) for the core and example line limits. The example is the proof that the interface is simple:
+if a complete agent exceeds the example limit, the change belongs in the package.
 
 ## Making a change
 
