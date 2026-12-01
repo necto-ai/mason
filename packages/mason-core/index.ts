@@ -47,6 +47,7 @@ import {
 } from "./src/models.ts";
 import { DEFAULT_SOUL, promptExtension } from "./src/prompt.ts";
 import { revision } from "./src/revision.ts";
+import { extensionFiles } from "./src/settings.ts";
 import { declaredToolLimit, declareTools, type ToolsOptions } from "./src/tools.ts";
 
 export type { Context } from "@earendil-works/chord/context";
@@ -158,7 +159,28 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		reviser.extension,
 		automaticMaintenance(() => ({ root, harness }), options.revise === false ? undefined : reviser.task, softTokens),
 	];
-	for (const extension of extensions) registry.install(extension);
+	const disk = new Map<string, string>();
+	for (const extension of options.extensions ?? []) {
+		const file = extensionFiles.get(extension);
+		if (file !== undefined) disk.set(extension.name, file);
+	}
+	try {
+		for (const extension of extensions) {
+			const file = disk.get(extension.name);
+			try {
+				if (file !== undefined && registry.snapshot().extension(extension.name) !== undefined)
+					throw new Error(`Duplicate extension "${extension.name}"`);
+				registry.install(extension);
+			} catch (cause) {
+				if (file === undefined) throw cause;
+				throw new Error(`${file}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+			}
+		}
+	} catch (error) {
+		files.close();
+		device.close();
+		throw error;
+	}
 	const storage =
 		options.storage === "memory"
 			? new MemoryStorage()
