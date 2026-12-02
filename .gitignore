@@ -3,6 +3,8 @@
 
 # Node / Build / Runtime state
 node_modules/
+# The documented setup links the package's dependencies at the root, which git sees as a file.
+/node_modules
 dist/
 .data*/
 *.sqlite

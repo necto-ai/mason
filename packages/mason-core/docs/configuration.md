@@ -31,7 +31,7 @@ Paths are relative to the home directory:
 
 | Path | Purpose |
 | --- | --- |
-| `service/settings.json` | Model selection and optional declared-tool cap. |
+| `service/settings.json` | Model selection, the optional declared-tool cap, and the optional SSH endpoint. |
 | `service/data/models.json` | Provider endpoints and model definitions, in [Pi's catalog format](https://github.com/earendil-works/pi/blob/v1.5.0/packages/coding-agent/docs/models-configuration.md). |
 | `service/auth.json` | Provider credentials, read by Pi. |
 | `service/soul.md` | Agent instructions. |
@@ -100,6 +100,57 @@ matching daemon in the device account's home as needed. Set `user`, `port`, `ide
 or use the account's OpenSSH configuration. Without `ssh`, Mason uses its local Pi device as before. SSH alone is
 not a guarantee of isolation: keep host state and credentials off the device and out of shared mounts, and restrict
 network access from the device to the host. Mason does not start or stop the device.
+
+An application that reads `loadHomeConfig` — the TUI example among them — can name the endpoint in
+`service/settings.json` instead of in code, so a deployer or a local acceptance run selects the device without a
+rebuild:
+
+```json
+{
+	"ssh": {
+		"host": "127.0.0.1",
+		"port": 2222,
+		"user": "mason",
+		"identityFile": "/keys/client",
+		"knownHostsFile": "/keys/known_hosts",
+		"hostKeyAlias": "mason-worker",
+		"workspaceDir": "/workspace"
+	}
+}
+```
+
+The block requires `host`, `hostKeyAlias`, `knownHostsFile` and `workspaceDir`, and accepts `port`, `user`,
+`identityFile` and `configFile`; any other field is refused by name. Every field refuses control characters;
+`host`, `hostKeyAlias` and `user` also refuse whitespace and a leading `-`, and the four path fields must be absolute
+and may not contain a double quote. `binary`, `loginShell` and the `ssh` program stay in code. Without the block the
+application uses the local device, as before.
+
+## A disposable test device
+
+`test/podman-device.sh` proves this slice on one machine with rootless Podman. It builds a small Ubuntu 24.04 image
+with `sshd` and `python3`, generates a throwaway device key, a client key and `known_hosts`, publishes `sshd` on a free
+loopback port, and mounts one empty directory as `/workspace`. Mason's home, its durable state and the client key stay
+in a host directory the container never sees; only the device's own host key is mounted into it. The script removes
+the container, the keys and the workspace on exit and keeps the image cached for the next run; it refuses a rootful
+Podman, where the boundary under test would not exist. It needs Node 26, Podman and an OpenSSH client.
+
+```sh
+bash packages/mason-core/test/podman-device.sh
+```
+
+It runs three scripted sessions on the endpoint — describe the device, then confirm the upload the device itself reads
+back by digest — and checks that the tool ran inside the container and could not see Mason's home, that SQLite state
+stayed in the host home, that a stopped device reports the environment unavailable and runs nothing on the host, and
+that a session opened after that interruption still has the whole conversation. Pass `--serve` to keep the device up
+and print a `MASON_HOME` whose `settings.json` names it, for starting the TUI by hand:
+
+```sh
+bash packages/mason-core/test/podman-device.sh --serve
+MASON_HOME=/tmp/.../host npm run tui --prefix packages/mason-core
+```
+
+This is a transport and workspace proof on one machine. It makes no claim of host isolation, and the endpoint stays
+optional: an agent opened without `ssh` still runs on the local device.
 
 ## File transfer
 
