@@ -138,3 +138,56 @@ test("two homes keep their own files", async () => {
 		});
 	});
 });
+
+test("an ssh device is optional, and its own block is validated by name", async () => {
+	await withHome(async (home) => {
+		const path = homePaths(home).settings;
+		const ssh = {
+			host: "mason-worker",
+			port: 2222,
+			user: "mason",
+			identityFile: "/keys/client",
+			knownHostsFile: "/keys/known_hosts",
+			hostKeyAlias: "mason-worker",
+			workspaceDir: "/workspace",
+		};
+		await writeFile(path, JSON.stringify({ ssh }));
+		assert.deepEqual((await loadHomeConfig(home)).ssh, ssh);
+		const spaced = { ...ssh, identityFile: "/keys/with space/client" };
+		await writeFile(path, JSON.stringify({ ssh: spaced }));
+		assert.deepEqual((await loadHomeConfig(home)).ssh, spaced);
+		await writeFile(path, JSON.stringify({}));
+		assert.equal((await loadHomeConfig(home)).ssh, undefined);
+
+		for (const [block, message] of [
+			[{ ...ssh, port: 0 }, /settings\.json: ssh\.port must be an integer from 1 to 65535/],
+			[{ ...ssh, port: 22.5 }, /settings\.json: ssh\.port must be an integer from 1 to 65535/],
+			[{ ...ssh, host: "" }, /settings\.json: ssh\.host must be a non-empty string/],
+			[{ ...ssh, host: "-oProxyCommand=x" }, /settings\.json: ssh\.host must not start with "-"/],
+			[{ ...ssh, host: "mason worker" }, /settings\.json: ssh\.host must not contain spaces or control characters/],
+			[
+				{ ...ssh, hostKeyAlias: "mason\nworker" },
+				/settings\.json: ssh\.hostKeyAlias must not contain spaces or control characters/,
+			],
+			[{ ...ssh, user: "mason " }, /settings\.json: ssh\.user must not contain spaces or control characters/],
+			[{ ...ssh, user: 7 }, /settings\.json: ssh\.user must be a non-empty string/],
+			[{ ...ssh, identityFile: "keys/client" }, /settings\.json: ssh\.identityFile must be an absolute path/],
+			[{ ...ssh, configFile: "config" }, /settings\.json: ssh\.configFile must be an absolute path/],
+			[{ ...ssh, knownHostsFile: "known_hosts" }, /settings\.json: ssh\.knownHostsFile must be an absolute path/],
+			[{ ...ssh, workspaceDir: "workspace" }, /settings\.json: ssh\.workspaceDir must be an absolute path/],
+			[
+				{ ...ssh, workspaceDir: "/work space/\u0001" },
+				/settings\.json: ssh\.workspaceDir must not contain control characters or a double quote/,
+			],
+			[
+				{ ...ssh, identityFile: '/keys/a"b' },
+				/settings\.json: ssh\.identityFile must not contain control characters or a double quote/,
+			],
+			[{ host: ssh.host }, /settings\.json: ssh\.hostKeyAlias must be a non-empty string/],
+			[{ ...ssh, loginShell: true }, /settings\.json: ssh: unknown setting "loginShell"/],
+		] as const) {
+			await writeFile(path, JSON.stringify({ ssh: block }));
+			await assert.rejects(loadHomeConfig(home), message);
+		}
+	});
+});

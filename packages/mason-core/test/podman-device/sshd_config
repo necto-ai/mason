@@ -1,0 +1,13 @@
+Port 2222
+ListenAddress 0.0.0.0
+HostKey /fixture/host_key
+AuthorizedKeysFile /fixture/authorized_keys
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+StrictModes no
+PidFile none
+PrintMotd no
+AcceptEnv LANG LC_*
