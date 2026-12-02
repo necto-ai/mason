@@ -75,6 +75,32 @@ To change only this setting in `service/settings.json`, add the `tools` field al
 { "tools": { "maxDeclared": 8 } }
 ```
 
+## SSH execution device
+
+Set `ssh` in `createAgent` to run shell and workspace operations on another device. The host still runs Mason, its
+extensions and services, and holds its credentials and durable state. An SSH failure does not fall back to running
+commands on the host. A tool reports that the SSH environment is unavailable if the connection cannot start or is
+interrupted; this is distinct from a command that starts and exceeds its own timeout.
+
+```ts
+const { agent } = await createAgent({
+	home: "/var/lib/mason",
+	ssh: {
+		host: "mason-worker", // OpenSSH hostname or config alias
+		hostKeyAlias: "mason-worker",
+		knownHostsFile: "/etc/mason/worker_known_hosts",
+		workspaceDir: "/home/worker/workspace",
+	},
+});
+```
+
+Provision the workspace and SSH account on the device. Add its independently verified host key under `hostKeyAlias`
+(the example uses `mason-worker`) in `knownHostsFile`. The connection is lazy and non-interactive; Pi installs its
+matching daemon in the device account's home as needed. Set `user`, `port`, `identityFile` or `configFile` if needed,
+or use the account's OpenSSH configuration. Without `ssh`, Mason uses its local Pi device as before. SSH alone is
+not a guarantee of isolation: keep host state and credentials off the device and out of shared mounts, and restrict
+network access from the device to the host. Mason does not start or stop the device.
+
 ## File transfer
 
 Set `files` in code when opening the agent. Each option takes a positive safe integer.
@@ -123,6 +149,7 @@ thresholds. See [the package entry point](../index.ts) for the full startup conf
 | `storage` | Code | Use SQLite by default, or keep conversation state in memory. |
 | `faux` | Code | Use a scripted model for offline runs. |
 | `files` | Code | Set the file-transfer size, count, and retention limits. |
+| `ssh` | Code | Use a separate [SSH device](#ssh-execution-device) for tools and workspace I/O. |
 | `maintenance`, `revise`, `revisionMaxTurns` | Code | Set context and revision policies. |
 | `extensions` | Code or trusted home modules | Register [tools and services](extensions-and-tools.md#extensions-from-a-home). |
 | `eventFilter` | Code | Select a [Pi classifier for service events](extensions-and-tools.md#optional-event-filter). |
