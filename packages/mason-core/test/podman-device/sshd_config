@@ -1,4 +1,3 @@
-# Copied into the fixture directory by podman-device.sh; never used as a host sshd.
 Port 2222
 ListenAddress 0.0.0.0
 HostKey /fixture/host_key

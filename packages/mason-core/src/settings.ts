@@ -21,7 +21,6 @@ function record(value: unknown, label: string, keys: readonly string[]): Record<
 
 export const extensionFiles = new WeakMap<MasonExtension, string>();
 
-/** The `ssh` block of `settings.json`: the endpoint, without the fields that only code can choose safely. */
 function sshSettings(value: unknown, label: string): SshDeviceOptions {
 	const fields = record(value, `${label}ssh`, [
 		"host",
@@ -38,7 +37,6 @@ function sshSettings(value: unknown, label: string): SshDeviceOptions {
 		if (typeof field !== "string" || field === "")
 			throw new TypeError(`${label}ssh.${name} must be a non-empty string`);
 		if (field.startsWith("-")) throw new TypeError(`${label}ssh.${name} must not start with "-"`);
-		// Pi refuses whitespace in these itself; naming the file here keeps the failure out of an ssh diagnostic.
 		if (/[\s\x00-\x1f\x7f]/.test(field))
 			throw new TypeError(`${label}ssh.${name} must not contain spaces or control characters`);
 		return field;
@@ -48,7 +46,6 @@ function sshSettings(value: unknown, label: string): SshDeviceOptions {
 		if (typeof field !== "string" || field === "")
 			throw new TypeError(`${label}ssh.${name} must be a non-empty string`);
 		if (!posix.isAbsolute(field)) throw new TypeError(`${label}ssh.${name} must be an absolute path`);
-		// A space is fine here: Pi quotes the path into an ssh option. A control character or a quote is not.
 		if (/[\x00-\x1f\x7f"]/.test(field))
 			throw new TypeError(`${label}ssh.${name} must not contain control characters or a double quote`);
 		return field;

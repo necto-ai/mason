@@ -153,7 +153,6 @@ test("an ssh device is optional, and its own block is validated by name", async 
 		};
 		await writeFile(path, JSON.stringify({ ssh }));
 		assert.deepEqual((await loadHomeConfig(home)).ssh, ssh);
-		// A space in a path is legal: Pi quotes the path into its ssh option.
 		const spaced = { ...ssh, identityFile: "/keys/with space/client" };
 		await writeFile(path, JSON.stringify({ ssh: spaced }));
 		assert.deepEqual((await loadHomeConfig(home)).ssh, spaced);

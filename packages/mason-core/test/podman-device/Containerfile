@@ -1,5 +1,3 @@
-# A disposable Ubuntu device for `createAgent({ ssh })`, run rootless with Podman.
-# The daemon pi-env deploys needs a POSIX shell and sha256sum; file transfer needs python3.
 FROM docker.io/library/ubuntu:24.04
 RUN apt-get update \
 	&& DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server python3 \
