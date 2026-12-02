@@ -2,7 +2,6 @@ name: Feature request
 description: Propose a capability or behavior change.
 labels:
   - feature
-  - needs-triage
 body:
   - type: markdown
     attributes:
