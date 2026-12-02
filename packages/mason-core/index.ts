@@ -47,6 +47,7 @@ import {
 } from "./src/models.ts";
 import { DEFAULT_SOUL, promptExtension } from "./src/prompt.ts";
 import { revision } from "./src/revision.ts";
+import { type SendIntent, type SendReceipt, sendIntent } from "./src/send-intent.ts";
 import { extensionFiles } from "./src/settings.ts";
 import { declaredToolLimit, declareTools, type ToolsOptions } from "./src/tools.ts";
 
@@ -69,6 +70,8 @@ export type { MasonExtension, ServiceEvent } from "./src/events.ts";
 export type { FileInfo, FileOptions, FileUpload, StoredFile } from "./src/file-store.ts";
 export { FileTransferError } from "./src/file-store.ts";
 export type { FauxStep, ModelSettings } from "./src/models.ts";
+export type { SendIntent, SendReceipt } from "./src/send-intent.ts";
+export { SendConflictError } from "./src/send-intent.ts";
 export { loadHomeConfig } from "./src/settings.ts";
 
 export interface AgentOptions {
@@ -104,6 +107,8 @@ export interface Agent {
 	readonly files: Pick<ReturnType<typeof fileStore>, "put" | "get">;
 	/** Admit input without waiting: steer at the next tool or final boundary, or follow up after the run. */
 	submit(text: string, mode: "followUp" | "steer", context?: Context): Promise<Submission>;
+	/** Admit one deliberate send under a caller-minted intent ID; an identical retry returns the original receipt. */
+	send(intent: SendIntent, context?: Context): Promise<SendReceipt>;
 	entries(limit?: number, context?: Context): Promise<readonly EntryRecord[]>;
 	compact(context?: Context): Promise<TaskId>;
 	revise(context?: Context): Promise<TaskId>;
@@ -230,6 +235,10 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			if (mode !== "followUp" && mode !== "steer") throw new TypeError("Expected submission mode followUp or steer");
 			transfer.validate(text, context);
 			return root.submit({ type: "input", content: text, requestId: randomUUID(), whenBusy: mode }, context);
+		},
+		async send(intent, context = BACKGROUND_CONTEXT) {
+			transfer.validate(intent.text, context);
+			return sendIntent(root, files, intent, context);
 		},
 		async entries(limit = 50, context = BACKGROUND_CONTEXT) {
 			const { items } = await root.entries({ order: "ascending" }, limit, undefined, context);
