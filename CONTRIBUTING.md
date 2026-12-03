@@ -35,7 +35,8 @@ bash packages/mason-core/test/ssh-files.sh
 
 These use `python3`. The SSH check also needs OpenSSH (client, key generator, and a server that can run on loopback
 as the current user). It creates temporary keys and a device home, transfers a 25 MiB file, and checks that
-`createAgent({ ssh })` executes in the configured workspace and reports an SSH handshake timeout without falling back.
+`createAgent({ ssh })` executes in the configured workspace, refuses missing or changed host keys without falling back,
+and preserves file errors, command timeouts, and cancellation without persisting raw SSH diagnostics.
 
 The Podman device runs the same startup against a container instead of the host:
 

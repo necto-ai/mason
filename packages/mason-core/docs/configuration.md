@@ -79,14 +79,14 @@ To change only this setting in `service/settings.json`, add the `tools` field al
 
 Set `ssh` in `createAgent` to run shell and workspace operations on another device. The host still runs Mason, its
 extensions and services, and holds its credentials and durable state. An SSH failure does not fall back to running
-commands on the host. A tool reports that the SSH environment is unavailable if the connection cannot start or is
-interrupted; this is distinct from a command that starts and exceeds its own timeout.
+commands on the host. Startup failures and interrupted shell commands report that the SSH environment is
+unavailable, separately from a command timeout. SSH diagnostics are not included in tool results.
 
 ```ts
 const { agent } = await createAgent({
 	home: "/var/lib/mason",
 	ssh: {
-		host: "mason-worker", // OpenSSH hostname or config alias
+		host: "worker.example.net", // direct hostname or address
 		hostKeyAlias: "mason-worker",
 		knownHostsFile: "/etc/mason/worker_known_hosts",
 		workspaceDir: "/home/worker/workspace",
@@ -96,10 +96,18 @@ const { agent } = await createAgent({
 
 Provision the workspace and SSH account on the device. Add its independently verified host key under `hostKeyAlias`
 (the example uses `mason-worker`) in `knownHostsFile`. The connection is lazy and non-interactive; Pi installs its
-matching daemon in the device account's home as needed. Set `user`, `port`, `identityFile` or `configFile` if needed,
-or use the account's OpenSSH configuration. Without `ssh`, Mason uses its local Pi device as before. SSH alone is
-not a guarantee of isolation: keep host state and credentials off the device and out of shared mounts, and restrict
-network access from the device to the host. Mason does not start or stop the device.
+matching daemon in the device account's home as needed. Set `user`, `port` and `identityFile` as needed.
+Mason uses OpenSSH without loading user or system client configuration, so those files cannot add host-key
+authorities or forward the host's environment. SSH config aliases, jump hosts, custom SSH configs, and custom SSH
+programs are not supported. Use a trusted OpenSSH client on the host's `PATH`, a host-owned known-hosts file, and a
+dedicated device identity. Without `ssh`,
+Mason uses its local Pi device as before. SSH alone is not a guarantee of isolation: keep host state and credentials
+off the device and out of shared mounts, and restrict network access from the device to the host. Mason does not
+start or stop the device.
+
+Cancelling a run does not cancel Pi's in-progress SSH detection or daemon deployment. Closing Mason prevents a
+later daemon launch, but those startup subprocesses can remain until Pi's transport timeouts. Command timeouts apply
+to the command, not to connection startup.
 
 An application that reads `loadHomeConfig` — the TUI example among them — can name the endpoint in
 `service/settings.json` instead of in code, so a deployer or a local acceptance run selects the device without a
@@ -120,10 +128,10 @@ rebuild:
 ```
 
 The block requires `host`, `hostKeyAlias`, `knownHostsFile` and `workspaceDir`, and accepts `port`, `user`,
-`identityFile` and `configFile`; any other field is refused by name. Every field refuses control characters;
-`host`, `hostKeyAlias` and `user` also refuse whitespace and a leading `-`, and the four path fields must be absolute
-and may not contain a double quote. `binary`, `loginShell` and the `ssh` program stay in code. Without the block the
-application uses the local device, as before.
+and `identityFile`; any other field is refused by name. Every field refuses control characters; `host`,
+`hostKeyAlias` and `user` also refuse whitespace and a leading `-`, and the three path fields must be absolute and
+may not contain a double quote. `binary` and `loginShell` stay in trusted code. Without the block the application
+uses the local device, as before.
 
 ## A disposable test device
 
@@ -138,10 +146,10 @@ Podman, where the boundary under test would not exist. It needs Node 26, Podman 
 bash packages/mason-core/test/podman-device.sh
 ```
 
-It runs three scripted sessions on the endpoint — describe the device, then confirm the upload the device itself reads
-back by digest — and checks that the tool ran inside the container and could not see Mason's home, that SQLite state
-stayed in the host home, that a stopped device reports the environment unavailable and runs nothing on the host, and
-that a session opened after that interruption still has the whole conversation. Pass `--serve` to keep the device up
+It runs three scripted sessions: describe the device and stage an upload, confirm the upload by digest and stop the
+container during a running command, then reopen Mason while the device is still stopped. It checks where the tool
+ran, that it could not see Mason's home, that SQLite stayed in the host home, and that both the interrupted command
+and a later connection attempt report unavailability without running on the host or losing conversation history. Pass `--serve` to keep the device up
 and print a `MASON_HOME` whose `settings.json` names it, for starting the TUI by hand:
 
 ```sh
@@ -200,7 +208,7 @@ thresholds. See [the package entry point](../index.ts) for the full startup conf
 | `storage` | Code | Use SQLite by default, or keep conversation state in memory. |
 | `faux` | Code | Use a scripted model for offline runs. |
 | `files` | Code | Set the file-transfer size, count, and retention limits. |
-| `ssh` | Code | Use a separate [SSH device](#ssh-execution-device) for tools and workspace I/O. |
+| `ssh` | Code or home JSON | Use a separate [SSH device](#ssh-execution-device) for tools and workspace I/O. |
 | `maintenance`, `revise`, `revisionMaxTurns` | Code | Set context and revision policies. |
 | `extensions` | Code or trusted home modules | Register [tools and services](extensions-and-tools.md#extensions-from-a-home). |
 | `eventFilter` | Code | Select a [Pi classifier for service events](extensions-and-tools.md#optional-event-filter). |

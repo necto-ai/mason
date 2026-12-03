@@ -27,7 +27,6 @@ function sshSettings(value: unknown, label: string): SshDeviceOptions {
 		"port",
 		"user",
 		"identityFile",
-		"configFile",
 		"knownHostsFile",
 		"hostKeyAlias",
 		"workspaceDir",
@@ -60,7 +59,6 @@ function sshSettings(value: unknown, label: string): SshDeviceOptions {
 	const port = typeof rawPort === "number" ? rawPort : undefined;
 	const user = maybe("user");
 	const identityFile = fields.identityFile === undefined ? undefined : path("identityFile");
-	const configFile = fields.configFile === undefined ? undefined : path("configFile");
 	return {
 		host: text("host"),
 		hostKeyAlias: text("hostKeyAlias"),
@@ -69,7 +67,6 @@ function sshSettings(value: unknown, label: string): SshDeviceOptions {
 		...(port === undefined ? {} : { port }),
 		...(user === undefined ? {} : { user }),
 		...(identityFile === undefined ? {} : { identityFile }),
-		...(configFile === undefined ? {} : { configFile }),
 	};
 }
 

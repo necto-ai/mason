@@ -153,6 +153,12 @@ test("an ssh device is optional, and its own block is validated by name", async 
 		};
 		await writeFile(path, JSON.stringify({ ssh }));
 		assert.deepEqual((await loadHomeConfig(home)).ssh, ssh);
+		for (const override of [{ configFile: "/keys/config" }, { ssh: "/keys/custom-ssh" }]) {
+			await assert.rejects(async () => {
+				const opened = await createAgent({ home, ssh: { ...ssh, ...override }, faux: true, storage: "memory" });
+				await opened.agent.close();
+			}, /do not accept ssh\.configFile or a custom ssh program/);
+		}
 		const spaced = { ...ssh, identityFile: "/keys/with space/client" };
 		await writeFile(path, JSON.stringify({ ssh: spaced }));
 		assert.deepEqual((await loadHomeConfig(home)).ssh, spaced);
@@ -172,7 +178,7 @@ test("an ssh device is optional, and its own block is validated by name", async 
 			[{ ...ssh, user: "mason " }, /settings\.json: ssh\.user must not contain spaces or control characters/],
 			[{ ...ssh, user: 7 }, /settings\.json: ssh\.user must be a non-empty string/],
 			[{ ...ssh, identityFile: "keys/client" }, /settings\.json: ssh\.identityFile must be an absolute path/],
-			[{ ...ssh, configFile: "config" }, /settings\.json: ssh\.configFile must be an absolute path/],
+			[{ ...ssh, configFile: "/keys/config" }, /settings\.json: ssh: unknown setting "configFile"/],
 			[{ ...ssh, knownHostsFile: "known_hosts" }, /settings\.json: ssh\.knownHostsFile must be an absolute path/],
 			[{ ...ssh, workspaceDir: "workspace" }, /settings\.json: ssh\.workspaceDir must be an absolute path/],
 			[

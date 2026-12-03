@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { setTimeout as delay } from "node:timers/promises";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { createAgent, type FauxStep, type SshDeviceOptions, ToolResultEntry, UserEntry } from "../index.ts";
 
 const [fixture, portText, container] = process.argv.slice(2);
@@ -83,15 +84,30 @@ const verify: FauxStep = {
 		command: `test -f /workspace/inbox/${staged}/a.bin && sha256sum /workspace/inbox/${staged}/a.bin`,
 	},
 };
-const second = await open([verify, "Finished"]);
+const interrupt: FauxStep = {
+	call: "bash",
+	arguments: { command: `printf started > in-flight; sleep 40; printf leaked > '${leaked}'`, timeout: 45 },
+};
+const second = await open([verify, "Finished", interrupt, "Finished"]);
 try {
 	await submit(second.agent, "Confirm the upload is here.");
 	assert.match(await lastToolResult(second.agent), new RegExp(digest));
+	const submission = await second.agent.submit("Wait on the device", "followUp");
+	const deadline = AbortSignal.timeout(10_000);
+	while (!existsSync(join(shared, "in-flight"))) await delay(50, undefined, { signal: deadline });
+	execFileSync("podman", ["stop", "--time", "1", container], { timeout: 15_000, stdio: "ignore" });
+	assert.equal(
+		(await submission.wait(withAbortSignal(AbortSignal.timeout(15_000), BACKGROUND_CONTEXT))).status,
+		"done",
+	);
+	const result = await lastToolResult(second.agent);
+	assert.match(result, /SSH execution environment unavailable/);
+	assert.doesNotMatch(result, /Command timed out|127\.0\.0\.1/);
+	assert.equal(existsSync(leaked), false);
 } finally {
 	await second.agent.close();
 }
 
-execFileSync("podman", ["stop", "--time", "1", container], { timeout: 60_000, stdio: "ignore" });
 const offline: FauxStep = { call: "bash", arguments: { command: `printf leaked > ${leaked}`, timeout: 5 } };
 const third = await open([offline, "Finished"]);
 try {
@@ -105,11 +121,12 @@ try {
 	assert.match(answer, /Describe this device/);
 	assert.match(answer, /Confirm the upload is here\./);
 	assert.match(answer, /Ubuntu 24\.04/);
-	assert.ok(entries.filter(UserEntry.is).length >= 4);
+	assert.match(answer, /Wait on the device/);
+	assert.ok(entries.filter(UserEntry.is).length >= 5);
 } finally {
 	await third.agent.close();
 }
 
 console.log(
-	"Podman device: tools ran in an Ubuntu 24.04 container behind the explicit endpoint, the upload staged there, durable state stayed in the host home, and an interrupted device neither fell back to the host nor lost the conversation",
+	"Podman device: remote cwd and upload verified; a mid-command stop and offline reopen reported unavailability, with host state intact and no host fallback",
 );
