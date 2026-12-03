@@ -3,6 +3,7 @@
 
 # Node / Build / Runtime state
 node_modules/
+/node_modules
 dist/
 .data*/
 *.sqlite

@@ -24,7 +24,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { memoryTools } from "./src/agent-files.ts";
-import { localDevice } from "./src/device.ts";
+import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device.ts";
 import { type EventFilterOptions, openEventFilter } from "./src/event-filter.ts";
 import { type MasonExtension, sourceName, startEvents } from "./src/events.ts";
 import { type FileOptions, fileLimits, fileStore } from "./src/file-store.ts";
@@ -64,6 +64,7 @@ export type {
 	WatchHandle,
 } from "@earendil-works/pi-durable";
 export { AssistantEntry, ResetEntry, SystemEntry, ToolResultEntry, UserEntry } from "@earendil-works/pi-durable";
+export type { SshDeviceOptions } from "./src/device.ts";
 export type { EventFilterOptions } from "./src/event-filter.ts";
 export type { MasonExtension, ServiceEvent } from "./src/events.ts";
 export type { FileInfo, FileOptions, FileUpload, StoredFile } from "./src/file-store.ts";
@@ -84,6 +85,7 @@ export interface AgentOptions {
 	readonly revisionMaxTurns?: number;
 	readonly maintenance?: MaintenanceOptions;
 	readonly files?: FileOptions;
+	readonly ssh?: SshDeviceOptions;
 	readonly storage?: "sqlite" | "memory";
 	readonly extensions?: readonly MasonExtension[];
 	readonly eventFilter?: EventFilterOptions;
@@ -141,7 +143,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const { softTokens, compaction } = maintenancePolicy(limits, model.contextWindow);
 	const registry = createRegistry();
 	const reviser = revision(paths, registry, revisionMaxTurns, filter);
-	const device = localDevice(paths.workspaceDir);
+	const device = options.ssh === undefined ? localDevice(paths.workspaceDir) : sshDevice(options.ssh);
 	const files = fileStore(join(paths.dataDir, "files.sqlite"), transferLimits, options.storage === "memory");
 	const transfer = fileTransfer(files, transferLimits, device.env, (id) => id === root.id);
 	const extensions = [
@@ -191,7 +193,8 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		{
 			models,
 			registry,
-			env: async ({ cwd }) => (cwd === paths.agentDir ? new NodeExecutionEnv({ cwd }) : device.env),
+			env: async ({ cwd }) =>
+				options.ssh === undefined && cwd === paths.agentDir ? new NodeExecutionEnv({ cwd }) : device.env,
 			settings: { extensions, compaction },
 			onReport: (report) => {
 				const message = report.error instanceof Error ? report.error.message : String(report.error);
@@ -201,7 +204,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		BACKGROUND_CONTEXT,
 	);
 
-	const agentConfig = { model: ref, cwd: paths.workspaceDir, thinkingLevel: settings.thinking };
+	const agentConfig = { model: ref, cwd: device.env.cwd, thinkingLevel: settings.thinking };
 	const root = await harness.root(BACKGROUND_CONTEXT, { agent: agentConfig });
 	await root.commit((tx) => configure(tx, root.id, agentConfig), BACKGROUND_CONTEXT);
 	// Capture completed answers even if their afterRun hook never executes.

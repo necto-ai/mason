@@ -34,7 +34,20 @@ bash packages/mason-core/test/ssh-files.sh
 ```
 
 These use `python3`. The SSH check also needs OpenSSH (client, key generator, and a server that can run on loopback
-as the current user). It creates temporary keys, starts an isolated daemon, and transfers 25 MiB over that connection.
+as the current user). It creates temporary keys and a device home, transfers a 25 MiB file, and checks that
+`createAgent({ ssh })` executes in the configured workspace, refuses missing or changed host keys without falling back,
+and preserves file errors, command timeouts, and cancellation without persisting raw SSH diagnostics.
+
+The Podman device runs the same startup against a container instead of the host:
+
+```sh
+bash packages/mason-core/test/podman-device.sh            # scripted turn, upload, interruption, restart
+bash packages/mason-core/test/podman-device.sh --serve    # keep the device up for the TUI
+```
+
+It needs rootless Podman, an OpenSSH client and Node 26, keeps one cached image, and removes the container, keys and
+workspace when it exits. See the
+[configuration guide](packages/mason-core/docs/configuration.md#a-disposable-test-device) for what it proves.
 
 ## Startup configuration
 

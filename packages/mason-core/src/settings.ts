@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { SshDeviceOptions } from "./device.ts";
 import { type MasonExtension, sourceName } from "./events.ts";
 import { defaultHome, home } from "./home.ts";
 import { DEFAULT_MODEL_SETTINGS, modelSettings } from "./models.ts";
@@ -19,6 +20,55 @@ function record(value: unknown, label: string, keys: readonly string[]): Record<
 }
 
 export const extensionFiles = new WeakMap<MasonExtension, string>();
+
+function sshSettings(value: unknown, label: string): SshDeviceOptions {
+	const fields = record(value, `${label}ssh`, [
+		"host",
+		"port",
+		"user",
+		"identityFile",
+		"knownHostsFile",
+		"hostKeyAlias",
+		"workspaceDir",
+	]);
+	const text = (name: string) => {
+		const field = fields[name];
+		if (typeof field !== "string" || field === "")
+			throw new TypeError(`${label}ssh.${name} must be a non-empty string`);
+		if (field.startsWith("-")) throw new TypeError(`${label}ssh.${name} must not start with "-"`);
+		if (/[\s\x00-\x1f\x7f]/.test(field))
+			throw new TypeError(`${label}ssh.${name} must not contain spaces or control characters`);
+		return field;
+	};
+	const path = (name: string) => {
+		const field = fields[name];
+		if (typeof field !== "string" || field === "")
+			throw new TypeError(`${label}ssh.${name} must be a non-empty string`);
+		if (!posix.isAbsolute(field)) throw new TypeError(`${label}ssh.${name} must be an absolute path`);
+		if (/[\x00-\x1f\x7f"]/.test(field))
+			throw new TypeError(`${label}ssh.${name} must not contain control characters or a double quote`);
+		return field;
+	};
+	const maybe = (name: string) => (fields[name] === undefined ? undefined : text(name));
+	const rawPort = fields.port;
+	if (
+		rawPort !== undefined &&
+		(typeof rawPort !== "number" || !Number.isInteger(rawPort) || rawPort < 1 || rawPort > 65535)
+	)
+		throw new TypeError(`${label}ssh.port must be an integer from 1 to 65535`);
+	const port = typeof rawPort === "number" ? rawPort : undefined;
+	const user = maybe("user");
+	const identityFile = fields.identityFile === undefined ? undefined : path("identityFile");
+	return {
+		host: text("host"),
+		hostKeyAlias: text("hostKeyAlias"),
+		knownHostsFile: path("knownHostsFile"),
+		workspaceDir: path("workspaceDir"),
+		...(port === undefined ? {} : { port }),
+		...(user === undefined ? {} : { user }),
+		...(identityFile === undefined ? {} : { identityFile }),
+	};
+}
 
 async function loadExtensions(dir: string): Promise<MasonExtension[]> {
 	await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -81,13 +131,14 @@ export async function loadHomeConfig(rootPath = defaultHome(), options: { readon
 	} catch (error) {
 		throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`);
 	}
-	const root = record(parsed, path, ["provider", "model", "thinking", "tools"]);
+	const root = record(parsed, path, ["provider", "model", "thinking", "tools", "ssh"]);
 	const model = modelSettings(root, `${path}: `);
+	const ssh = root.ssh === undefined ? undefined : sshSettings(root.ssh, `${path}: `);
 	let tools: ToolsOptions | undefined;
 	if (root.tools !== undefined) {
 		const fields = record(root.tools, `${path}: tools`, ["maxDeclared"]);
 		if (fields.maxDeclared !== undefined) tools = { maxDeclared: declaredToolLimit(fields, `${path}: `) };
 	}
 	const extensions = options.extensions === true ? await loadExtensions(join(serviceDir, "extensions")) : undefined;
-	return { home: rootPath, model, ...(tools && { tools }), ...(extensions && { extensions }) };
+	return { home: rootPath, model, ...(tools && { tools }), ...(ssh && { ssh }), ...(extensions && { extensions }) };
 }
