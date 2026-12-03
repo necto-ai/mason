@@ -235,6 +235,7 @@ return { verdict: await testEventFilter({ prompt: ${JSON.stringify(candidate)}, 
 		const { agent } = await createAgent({
 			home,
 			eventFilter: classifier,
+			tools: { maxDeclared: 12 },
 			faux: [
 				...evidence,
 				call("codemode", { code }),
@@ -311,6 +312,7 @@ test("inactive revision has no filter instructions, Code Mode, or access to old 
 	await writeFile(dayPath, '[{"summary":"private log record"}]');
 	const { agent } = await createAgent({
 		home,
+		tools: { maxDeclared: 12 },
 		faux: [
 			...evidence,
 			read("event-filter.txt"),

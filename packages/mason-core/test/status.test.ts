@@ -88,7 +88,7 @@ test("steer and follow-up enter at different boundaries", { timeout: 15_000 }, a
 			},
 		}),
 	);
-	const { agent } = await createAgent({ home, storage: "memory" });
+	const { agent } = await createAgent({ home, storage: "memory", tools: { maxDeclared: 12 } });
 	try {
 		const watch = await agent.watch();
 		assert.equal(watch.value.conversation.id, agent.id);
@@ -195,6 +195,7 @@ test("a failed submission exposes pi-durable's settlement and watched failure", 
 	const { agent } = await createAgent({
 		home: await homeFor(t),
 		storage: "memory",
+		tools: { maxDeclared: 12 },
 		faux: [{ call: "memory_list", arguments: {} }],
 	});
 	t.after(() => agent.close());

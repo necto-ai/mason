@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import {
 	type Conversation,
 	type ConversationId,
@@ -19,6 +20,7 @@ import {
 	type UsageState,
 	type WatchHandle,
 } from "@earendil-works/pi-durable";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
@@ -146,13 +148,15 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const device = options.ssh === undefined ? localDevice(paths.workspaceDir) : sshDevice(options.ssh);
 	const files = fileStore(join(paths.dataDir, "files.sqlite"), transferLimits, options.storage === "memory");
 	const transfer = fileTransfer(files, transferLimits, device.env, (id) => id === root.id);
+	const sandbox = new CodemodeSandbox();
 	const extensions = [
 		transfer.extension,
 		...declareTools(
 			[
+				createToolSearchExtension(),
+				createCodemodeExtension({ sandbox, models: false }),
 				CodingTools,
 				defineExtension({ name: "memory", tools: memoryTools({ home: paths, write: false }) }),
-				createToolSearchExtension(),
 				...(options.extensions ?? []),
 			],
 			toolLimit,
@@ -181,6 +185,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	} catch (error) {
 		files.close();
 		device.close();
+		await sandbox.close();
 		throw error;
 	}
 	const storage =
@@ -258,6 +263,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			} finally {
 				files.close();
 				device.close();
+				await sandbox.close();
 			}
 		},
 	};

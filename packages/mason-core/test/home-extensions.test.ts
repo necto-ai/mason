@@ -23,6 +23,7 @@ test("home extensions are opt-in and a file-backed tool runs through createAgent
 		join(dir, "greet #1.mts"),
 		`export default {
 			name: "greeting",
+			visibleTools: ["greet"],
 			tools: [{name: "greet", description: "Greet Mason", parameters: {type: "object"},
 				async execute() { return {output: [{type: "text", text: "Hello from a home extension!"}]} }}]
 		};`,

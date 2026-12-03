@@ -26,7 +26,11 @@ function project(home: Home, event: Receipt) {
 }
 type SourceContext = { signal: AbortSignal; emit(event: ServiceEvent): Promise<void> };
 type Source = { readonly name: string; run(context: SourceContext): Promise<void> };
-export type MasonExtension = Pi.Extension & { readonly services?: readonly Source[] };
+export type MasonExtension = Pi.Extension & {
+	readonly services?: readonly Source[];
+	/** Own tool names to declare initially, in addition to the configured tool budget. */
+	readonly visibleTools?: readonly string[];
+};
 
 const Receipt = defineEntry<Receipt>("mason.event-received");
 const State = defineDoc<{ journal?: Pi.ConversationId; through?: Pi.EntryId; pendingLog?: Pi.EntryId }>({

@@ -4,12 +4,17 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { AssistantEntry, createAgent, ToolResultEntry } from "../packages/mason-core/index.ts";
 
+const readProfile = `
+if (!(await searchTools("memory_read")).some((tool) => tool.name === "memory_read")) {
+	throw new Error("memory_read was not discoverable");
+}
+return await tools.memory_read({ path: "profile.md" });`;
+
 const home = await mkdtemp(join(tmpdir(), "mason-check-"));
 const { agent } = await createAgent({
 	home,
 	faux: [
-		{ call: "tool_search", arguments: { query: "memory_read" } },
-		...Array.from({ length: 5 }, () => ({ call: "memory_read", arguments: { path: "profile.md" } })),
+		...Array.from({ length: 5 }, () => ({ call: "codemode", arguments: { code: readProfile } })),
 		"I read the profile.",
 		{ call: "memory_read", arguments: { path: "profile.md" } },
 		{ call: "memory_write", arguments: { path: "profile.md", content: "They build boats with oak keels.\n" } },
@@ -17,12 +22,11 @@ const { agent } = await createAgent({
 		"The person builds boats.",
 	],
 	storage: "memory",
-	tools: { maxDeclared: 1 },
 });
 try {
 	const initial = await agent.conversation.agent(context);
-	if (initial.tools.length !== 1 || initial.tools[0]?.name !== "tool_search") {
-		throw new Error("the initial tool budget must leave tool_search discoverable");
+	if (initial.tools.map((tool) => tool.name).join(",") !== "tool_search,codemode") {
+		throw new Error("expected only tool_search and codemode to be offered initially");
 	}
 	await writeFile(join(home, "agent", "profile.md"), "They are a boat builder.\n");
 	const submission = await agent.submit("hello, who are you?", "followUp");
@@ -37,6 +41,9 @@ try {
 		!entries.some((entry) => ToolResultEntry.is(entry) && JSON.stringify(entry).includes("They are a boat builder."))
 	) {
 		throw new Error("memory_read did not run");
+	}
+	if ((await agent.conversation.agent(context)).tools.some((tool) => tool.name === "memory_read")) {
+		throw new Error("a Code Mode call must not add memory_read to the model's tools");
 	}
 	await agent.conversation.submit(
 		{

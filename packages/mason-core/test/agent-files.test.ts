@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { defineExtension, defineTool, type ToolExecutionApi, type ToolRegistration } from "@earendil-works/pi-durable";
+import { defineTool, type ToolExecutionApi, type ToolRegistration } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
-import { type AgentOptions, createAgent, loadHomeConfig } from "../index.ts";
+import { type AgentOptions, createAgent, loadHomeConfig, type MasonExtension } from "../index.ts";
 import { memoryTools, WRITE_MAX_BYTES } from "../src/agent-files.ts";
 import { ensureHome, type Home, home as homePaths } from "../src/home.ts";
 import {
@@ -63,14 +63,18 @@ function filler(name: string, description: string): ToolRegistration {
 	});
 }
 
-test("1. the main conversation is offered the memory reads and no memory write", async () => {
+test("1. only discovery tools are offered by default; memory writes remain unavailable", async () => {
 	await withTemp(async (dir) => {
 		const { agent } = await createAgent({ home: join(dir, "home"), faux: true, storage: "memory" });
 		try {
 			const resolved = await agent.conversation.agent(BACKGROUND_CONTEXT);
 			assert.deepEqual(
 				resolved.tools.map((tool) => tool.name),
-				["read", "write", "edit", "bash", "memory_read", "memory_list", "memory_grep", "tool_search"],
+				["tool_search", "codemode"],
+			);
+			assert.deepEqual(
+				resolved.deferred.map((tool) => tool.name),
+				["read", "write", "edit", "bash", "memory_read", "memory_list", "memory_grep"],
 			);
 		} finally {
 			await agent.close();
@@ -328,18 +332,19 @@ test("6. a write replaces the whole file, and the same write twice leaves the sa
 	});
 });
 
-test("7. the initial declaration budget defaults to 12 and never hides tool_search", async () => {
+test("7. extension opt-ins add to the budget and search loads other tools", async () => {
 	await withHome(async (paths) => {
 		const extensions = [
-			defineExtension({
+			{
 				name: "extra",
+				visibleTools: ["pinned", "script_only", "hidden"],
 				tools: [
 					{ ...filler("script_only", "A tool for other tools, not the model."), callers: ["tools"] },
 					{ ...filler("hidden", "An explicitly deferred tool."), deferred: true },
-					...Array.from({ length: 4 }, (_, index) => filler(`filler_${index}`, "A filler tool.")),
+					filler("pinned", "A tool declared at startup."),
 					filler("memory_archive", "Archives the agent's memory when it is old."),
 				],
-			}),
+			} satisfies MasonExtension,
 		];
 		const options = { home: paths.home, extensions, storage: "memory" } as const;
 		const names = async (config: AgentOptions) => {
@@ -352,12 +357,9 @@ test("7. the initial declaration budget defaults to 12 and never hides tool_sear
 				await agent.close();
 			}
 		};
-		const defaults = await names({});
-		assert.equal(defaults.length, 12);
-		assert.ok(defaults.includes("filler_3"));
-		assert.ok(!defaults.includes("memory_archive"));
-		assert.equal((await names({ tools: { maxDeclared: 20 } })).length, 13);
-		assert.deepEqual(await names({ tools: { maxDeclared: 1 } }), ["tool_search"]);
+		assert.deepEqual(await names({}), ["tool_search", "codemode", "pinned"]);
+		assert.equal((await names({ tools: { maxDeclared: 20 } })).length, 11);
+		assert.deepEqual(await names({ tools: { maxDeclared: 1 } }), ["tool_search", "pinned"]);
 
 		await writeFile(paths.settings, JSON.stringify({ tools: { maxDeclared: 1 } }));
 		const { agent } = await createAgent({
@@ -371,7 +373,7 @@ test("7. the initial declaration budget defaults to 12 and never hides tool_sear
 			const before = await agent.conversation.agent(BACKGROUND_CONTEXT);
 			assert.deepEqual(
 				before.tools.map((tool) => tool.name),
-				["tool_search"],
+				["tool_search", "pinned"],
 			);
 
 			const submission = await agent.submit("find the archive tool", "followUp");
@@ -379,7 +381,7 @@ test("7. the initial declaration budget defaults to 12 and never hides tool_sear
 			const after = await agent.conversation.agent(BACKGROUND_CONTEXT);
 			assert.deepEqual(
 				after.tools.map((tool) => tool.name),
-				["tool_search", "memory_archive"],
+				["tool_search", "pinned", "memory_archive"],
 			);
 		} finally {
 			await agent.close();
@@ -393,7 +395,7 @@ test("7. the initial declaration budget defaults to 12 and never hides tool_sear
 			const current = await reopened.conversation.agent(BACKGROUND_CONTEXT);
 			assert.deepEqual(
 				current.tools.map((tool) => tool.name),
-				["read", "tool_search", "memory_archive"],
+				["tool_search", "codemode", "pinned", "memory_archive"],
 			);
 		} finally {
 			await reopened.close();

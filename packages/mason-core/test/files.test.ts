@@ -247,6 +247,7 @@ test("tool results and continued answers do not export; a symlinked out director
 	const intermediate = "Continue [file:out/a]";
 	const { agent } = await createAgent({
 		home,
+		tools: { maxDeclared: 12 },
 		faux: [
 			{ call: "bash", arguments: { command: "printf '[file:out/a]'" } },
 			intermediate,
