@@ -1,7 +1,6 @@
 name: Task or project work
 description: Track release, maintenance, research, or other non-feature work.
-labels:
-  - needs-triage
+type: task
 body:
   - type: markdown
     attributes:

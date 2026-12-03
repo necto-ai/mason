@@ -2,7 +2,6 @@ name: Documentation
 description: Report missing, unclear, or incorrect documentation.
 labels:
   - docs
-  - needs-triage
 body:
   - type: markdown
     attributes:
