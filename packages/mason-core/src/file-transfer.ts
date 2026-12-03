@@ -165,7 +165,10 @@ export function fileTransfer(
 			}
 			if (size > limits.maxMessageBytes)
 				throw new FileTransferError("limit", "Attachments exceed the message byte limit");
-			for (const id of ids) store.read(id);
+			return Array.from(ids, (id) => {
+				const { name, mediaType, size } = store.read(id);
+				return { id, name, mediaType, size };
+			});
 		},
 		project,
 		reserve(entry: EntryRecord) {

@@ -24,7 +24,8 @@ try {
 
 This uses a scripted model and writes no conversation state to disk. It still creates startup files under
 `~/.mason/offline-demo`. For a real agent, omit `faux` and use the default SQLite storage. Pass a distinct
-`home` for each independent agent; reopening the same home resumes its conversation.
+`home` for each independent agent. Use only one writable agent/Harness at a time per SQLite home; closing and
+reopening the same home resumes its conversation.
 See [Configuration](configuration.md) to choose a model or load settings from a home.
 
 ## Submit and observe
@@ -38,6 +39,28 @@ Use `agent.entries(limit?)` for an ascending transcript read (50 entries by defa
 `const watch = await agent.watch()`, render `watch.value`, and start updates with `watch.start(listener)`. The watched
 view includes transcript entries and live, inbox, and usage documents. Always `await agent.close()` during shutdown.
 See [the terminal chat example](../../../examples/tui/main.mts) for a client that renders this view.
+
+## Retry a send
+
+Use `agent.send(intent, context?)` when a caller might lose the admission response:
+
+```ts
+const intent = { intentId: "caller-generated-unique-id", text: "Hello, Mason.", mode: "followUp" } as const;
+const receipt = await agent.send(intent);
+```
+
+Mint a new ID per deliberate send, even for identical text. Retain the same ID, text, mode, and attachment descriptors
+for retries. For a timeout or disconnect with an unknown outcome, retry the same intent with a fresh context. IDs are
+scoped to the conversation and its stored state. With SQLite, a matching retry after reopen returns the same
+`submissionId` and historical attachment metadata, even if the files have expired. In-memory storage does not survive
+reopen. A different payload under an admitted ID throws `SendConflictError` (`code: "send_conflict"`) without admitting
+again. `replayed` indicates whether this call used a previous admission.
+
+For a send with files, put active `[file:<id>]` markers in the text and supply `attachments` with the matching
+`FileInfo` values returned by `put`: one per distinct ID, in order of first appearance. Omit the list when there
+are no active file markers. Mason validates file availability, integrity and limits on first admission, not on replay.
+The receipt confirms admission, not that the turn ran or that attachments were staged or will remain downloadable.
+Use the normal watch and transcript APIs to observe progress.
 
 ## Transfer files
 

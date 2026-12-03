@@ -1,6 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import { type Conversation, defineDocFamily, type SubmissionId } from "@earendil-works/pi-durable";
-import { digest, type FileInfo, type fileStore } from "./file-store.ts";
+import { digest, type FileInfo } from "./file-store.ts";
 
 /** Input of one deliberate send under a caller-minted intent ID. */
 export interface SendIntent {
@@ -8,11 +8,11 @@ export interface SendIntent {
 	readonly intentId: string;
 	readonly text: string;
 	readonly mode: "followUp" | "steer";
-	/** Already stored attachments, in message order. Their bytes are fingerprinted. */
+	/** Canonical FileInfo for each distinct active file marker, in order of first appearance. */
 	readonly attachments?: readonly FileInfo[];
 }
 
-/** Stable receipt of one send intent. Status is read from its submission, not held here. */
+/** Durable admission identity and historical file refs; not a guarantee of execution or staging. */
 export interface SendReceipt {
 	readonly submissionId: SubmissionId;
 	readonly attachments: readonly FileInfo[];
@@ -47,46 +47,54 @@ const SendIntents = defineDocFamily<IntentRecord, null>({
 
 const control = /[\p{Cc}]/u;
 
-function check(intent: SendIntent) {
-	if (
-		typeof intent.intentId !== "string" ||
-		!intent.intentId.trim() ||
-		intent.intentId.length > 512 ||
-		control.test(intent.intentId)
-	)
+function snapshot({ intentId, text, mode, attachments }: SendIntent) {
+	if (typeof intentId !== "string" || !intentId.trim() || intentId.length > 512 || control.test(intentId))
 		throw new TypeError("Send intent IDs must be 1–512 characters without controls");
-	if (typeof intent.text !== "string") throw new TypeError("Send intent text must be a string");
-	if (intent.mode !== "followUp" && intent.mode !== "steer")
-		throw new TypeError("Expected submission mode followUp or steer");
-	if (intent.attachments !== undefined && !Array.isArray(intent.attachments))
+	if (typeof text !== "string") throw new TypeError("Send intent text must be a string");
+	if (mode !== "followUp" && mode !== "steer") throw new TypeError("Expected submission mode followUp or steer");
+	if (attachments !== undefined && !Array.isArray(attachments))
 		throw new TypeError("Send intent attachments must be an array");
 	const seen = new Set<string>();
-	for (const file of intent.attachments ?? []) {
-		if (!file || typeof file.id !== "string") throw new TypeError("An attachment must be a stored file");
-		if (seen.has(file.id)) throw new TypeError("An attachment is repeated in one send");
-		seen.add(file.id);
+	const requested: Attachment[] = [];
+	for (const file of attachments ?? []) {
+		if (!file) throw new TypeError("An attachment must be a stored file");
+		const { id, name, mediaType, size } = file;
+		if (
+			typeof id !== "string" ||
+			typeof name !== "string" ||
+			typeof mediaType !== "string" ||
+			!Number.isSafeInteger(size) ||
+			size < 0
+		)
+			throw new TypeError("An attachment must be a stored file");
+		if (seen.has(id)) throw new TypeError("An attachment is repeated in one send");
+		seen.add(id);
+		requested.push({ id, name, mediaType, size });
 	}
-}
-
-function fingerprint(intent: SendIntent, store: ReturnType<typeof fileStore>) {
-	return digest(
-		Buffer.from(
-			JSON.stringify({
-				text: intent.text,
-				mode: intent.mode,
-				attachments: (intent.attachments ?? []).map((file) => {
-					const stored = store.info(file.id);
-					return [file.id, file.name, file.mediaType, file.size, stored.digest];
-				}),
-			}),
-		),
-	);
+	return { intentId, text, mode, requested };
 }
 
 const refs = (attachments: readonly FileInfo[]): Attachment[] =>
 	attachments.map(({ id, name, mediaType, size }) => ({ id, name, mediaType, size }));
 
-const files = (attachments: readonly Attachment[]): FileInfo[] => attachments.map((file) => ({ ...file }));
+// File IDs identify immutable snapshots. Live bytes are checked only on first admission.
+function fingerprint(text: string, mode: SendIntent["mode"], attachments: readonly FileInfo[]) {
+	return digest(
+		Buffer.from(
+			JSON.stringify([text, mode, attachments.map(({ id, name, mediaType, size }) => [id, name, mediaType, size])]),
+		),
+	);
+}
+
+function sameAttachments(left: readonly FileInfo[], right: readonly FileInfo[]) {
+	return (
+		left.length === right.length &&
+		left.every(({ id, name, mediaType, size }, i) => {
+			const file = right[i]!;
+			return id === file.id && name === file.name && mediaType === file.mediaType && size === file.size;
+		})
+	);
+}
 
 /**
  * Admit input under `intent.intentId`, or return the receipt of the identical earlier admission. The fingerprint and
@@ -94,29 +102,32 @@ const files = (attachments: readonly Attachment[]): FileInfo[] => attachments.ma
  */
 export async function sendIntent(
 	conversation: Conversation,
-	store: ReturnType<typeof fileStore>,
+	validateFiles: (text: string, context: Context) => Attachment[],
 	intent: SendIntent,
 	context: Context,
 ): Promise<SendReceipt> {
-	check(intent);
-	const payload = fingerprint(intent, store);
+	const { intentId, text, mode, requested } = snapshot(intent);
+	const requestId = `mason.send:${intentId}`;
+	const payload = fingerprint(text, mode, requested);
 	return conversation.commit(async (tx) => {
-		const record = await tx.doc(SendIntents, `${conversation.id}:${intent.intentId}`, null);
-		const existing = await tx.submissionByRequest(conversation.id, intent.intentId);
-		if (existing !== undefined) {
-			if (!record.found || record.fingerprint !== payload) throw new SendConflictError(intent.intentId);
-			return { submissionId: existing.id, attachments: files(record.attachments), replayed: true };
+		const record = await tx.doc(SendIntents, `${conversation.id}:${intentId}`, null);
+		const existing = await tx.submissionByRequest(conversation.id, requestId);
+		if (record.found || existing !== undefined) {
+			if (!record.found || existing?.type !== "input" || record.submissionId !== existing.id)
+				throw new Error("Send intent record does not match its submission");
+			if (record.fingerprint !== payload) throw new SendConflictError(intentId);
+			if (!sameAttachments(requested, record.attachments))
+				throw new Error("Send intent receipt does not match its fingerprint");
+			return { submissionId: existing.id, attachments: refs(record.attachments), replayed: true };
 		}
-		const submissionId = await conversation.submit(tx, {
-			type: "input",
-			content: intent.text,
-			requestId: intent.intentId,
-			whenBusy: intent.mode,
-		});
+		const attachments = validateFiles(text, context);
+		if (!sameAttachments(requested, attachments))
+			throw new TypeError("Send attachments must match the stored files referenced by the message in order");
+		const submissionId = await conversation.submit(tx, { type: "input", content: text, requestId, whenBusy: mode });
 		record.found = true;
 		record.fingerprint = payload;
 		record.submissionId = submissionId;
-		record.attachments = refs(intent.attachments ?? []);
-		return { submissionId, attachments: refs(intent.attachments ?? []), replayed: false };
+		record.attachments = attachments;
+		return { submissionId, attachments: refs(attachments), replayed: false };
 	}, context);
 }

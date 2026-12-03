@@ -107,8 +107,6 @@ export interface Agent {
 	readonly files: Pick<ReturnType<typeof fileStore>, "put" | "get">;
 	/** Admit input without waiting: steer at the next tool or final boundary, or follow up after the run. */
 	submit(text: string, mode: "followUp" | "steer", context?: Context): Promise<Submission>;
-	/** Admit one deliberate send under a caller-minted intent ID; an identical retry returns the original receipt. */
-	send(intent: SendIntent, context?: Context): Promise<SendReceipt>;
 	entries(limit?: number, context?: Context): Promise<readonly EntryRecord[]>;
 	compact(context?: Context): Promise<TaskId>;
 	revise(context?: Context): Promise<TaskId>;
@@ -116,7 +114,14 @@ export interface Agent {
 	close(context?: Context): Promise<void>;
 }
 
-export async function createAgent(options: AgentOptions = {}): Promise<{ agent: Agent; settings: ModelSettings }> {
+export interface EmbeddedAgent extends Agent {
+	/** Admit one deliberate send; a matching retry returns its admission and historical file refs, not run status. */
+	send(intent: SendIntent, context?: Context): Promise<SendReceipt>;
+}
+
+export async function createAgent(
+	options: AgentOptions = {},
+): Promise<{ agent: EmbeddedAgent; settings: ModelSettings }> {
 	const settings = modelSettings(options.model);
 	const toolLimit = declaredToolLimit(options.tools);
 	const limits = maintenanceLimits(options.maintenance);
@@ -226,7 +231,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	});
 	harness.resume();
 	const services = sources.length ? await startEvents(harness, root, sources, paths, filter) : undefined;
-	const agent: Agent = {
+	const agent: EmbeddedAgent = {
 		id: root.id,
 		conversation: root,
 		eventJournal: services?.journal,
@@ -237,8 +242,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			return root.submit({ type: "input", content: text, requestId: randomUUID(), whenBusy: mode }, context);
 		},
 		async send(intent, context = BACKGROUND_CONTEXT) {
-			transfer.validate(intent.text, context);
-			return sendIntent(root, files, intent, context);
+			return sendIntent(root, transfer.validate, intent, context);
 		},
 		async entries(limit = 50, context = BACKGROUND_CONTEXT) {
 			const { items } = await root.entries({ order: "ascending" }, limit, undefined, context);
