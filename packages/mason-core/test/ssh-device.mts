@@ -22,7 +22,13 @@ const ssh: SshDeviceOptions = {
 
 async function run(suffix: string, device: SshDeviceOptions, step: FauxStep) {
 	const home = join(fixture, `host-${suffix}`);
-	const { agent } = await createAgent({ home, ssh: device, faux: [step, "Finished"], revise: false });
+	const { agent } = await createAgent({
+		home,
+		ssh: device,
+		faux: [step, "Finished"],
+		revise: false,
+		tools: { maxDeclared: 12 },
+	});
 	try {
 		const submission = await agent.submit("Run one workspace tool", "followUp");
 		assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
@@ -94,6 +100,7 @@ try {
 	const { agent } = await createAgent({
 		home: join(fixture, "host-abort"),
 		ssh: { ...ssh, port: address.port },
+		tools: { maxDeclared: 12 },
 		faux: [{ call: "bash", arguments: { command: "echo must-not-run" } }, "Finished"],
 		revise: false,
 	});

@@ -59,15 +59,14 @@ Unknown JSON fields and invalid settings are rejected by name. Pi's model catalo
 
 ## Tools
 
-An extension can mark a tool `deferred: true` to leave it out of the initial declarations while keeping it
-discoverable. Omit the flag to let it compete for the initial budget. Don't register a tool you want to disable
-entirely. Mason does not yet offer per-tool exposure overrides for built-in tools.
+A fresh conversation starts with `tool_search` and `codemode`. Coding, memory, and extension tools are deferred
+by default. Extensions can list their own tools in [`visibleTools`](extensions-and-tools.md#tool-discovery) to show
+them immediately, in addition to the budget.
 
-`tools.maxDeclared` is a positive safe integer, default **12**. Raise it if the model needs more tools on its first
-request; lower it if tool definitions take up too much context. The budget includes `tool_search`: at **1**, a
-fresh conversation starts with only search. Deferred tools can be loaded by search even when it takes the active
-list over the initial limit. Loaded tools can stay available when you reopen the same conversation. Raising the
-budget does not promote explicitly deferred tools. Tools callable only by other tools do not count toward it.
+`tools.maxDeclared` is a positive safe integer, default **2**. Raise it to declare more tools at startup, or set it
+to **1** to start with search instead of both built-in discovery tools. Explicitly deferred tools and tools callable
+only by other tools are not promoted by this setting or by `visibleTools`. Tools loaded by `tool_search` can take
+the active list over the budget and can stay available when you reopen the same conversation.
 
 To change only this setting in `service/settings.json`, add the `tools` field alongside any existing model fields:
 

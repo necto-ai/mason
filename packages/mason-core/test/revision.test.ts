@@ -24,7 +24,7 @@ async function fixture(
 	storage: "sqlite" | "memory" = "memory",
 ) {
 	const home = await mkdtemp(join(tmpdir(), "mason-revision-"));
-	const { agent } = await createAgent({ home, storage, faux, revise });
+	const { agent } = await createAgent({ home, storage, faux, revise, tools: { maxDeclared: 12 } });
 	t.after(async () => {
 		await agent.close();
 		await rm(home, { recursive: true, force: true });

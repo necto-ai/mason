@@ -1,7 +1,7 @@
 # Extensions and tools
 
 Mason accepts Pi-durable extensions at startup through `createAgent({ extensions })`. An extension can contribute tools
-and other Pi agent behavior. Mason also installs its built-in coding, memory, and tool-search extensions. Custom
+and other Pi agent behavior. Mason also installs its built-in coding, memory, tool-search, and Code Mode extensions. Custom
 extensions run in-process with the application's operating-system permissions; load only code you trust.
 
 A tool supplies a name, description, parameter schema, and an `execute` function. The model sees the description
@@ -18,7 +18,10 @@ const greet = defineTool({
   parameters: obj({ name: str() }),
   execute: async ({ name }) => ({ output: [{ type: "text", text: `Hello, ${name}!` }] }),
 });
-const extension = defineExtension({ name: "greeter", tools: [greet] });
+const extension = {
+  ...defineExtension({ name: "greeter", tools: [greet] }),
+  visibleTools: ["greet"],
+};
 ```
 
 Extensions are supplied to Mason at startup through `createAgent({ extensions: [extension] })`. See the
@@ -50,8 +53,13 @@ To opt in for the repository TUI, run `npm run tui --prefix packages/mason-core 
 
 ## Tool discovery
 
-Tools outside the initial declaration budget are deferred, not disabled. The model can find and load them with
-`tool_search`. See [Tools configuration](configuration.md#tools) for extension-level deferral and the initial budget.
+Initially the model sees `tool_search` and `codemode`. Deferred tools can be found and loaded with `tool_search`,
+or found and called inside `codemode` scripts with `searchTools()` and `tools.<name>(args)` without loading them
+into the model's tool list.
+
+Set `visibleTools` to the names of tools in your extension that should be visible from the first request, as in
+the `greet` example above. Omit it to use the [initial tool budget](configuration.md#tools). It does not override
+`deferred: true` or `callers: ["tools"]`.
 
 ## Service events
 
