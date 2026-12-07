@@ -26,6 +26,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { memoryTools } from "./src/agent-files.ts";
+import { delegation } from "./src/delegate.ts";
 import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device.ts";
 import { type EventFilterOptions, openEventFilter } from "./src/event-filter.ts";
 import { type MasonExtension, sourceName, startEvents } from "./src/events.ts";
@@ -54,6 +55,7 @@ import { declaredToolLimit, declareTools, type ToolsOptions } from "./src/tools.
 
 export type { Context } from "@earendil-works/chord/context";
 export type {
+	ConversationId,
 	ConversationView,
 	EntryRecord,
 	InboxState,
@@ -104,6 +106,7 @@ export type AgentView = ConversationView & {
 export interface Agent {
 	readonly id: ConversationId;
 	readonly conversation: Conversation;
+	readonly harness: Harness;
 	readonly eventJournal?: Pick<Conversation, "entries">;
 	readonly files: Pick<ReturnType<typeof fileStore>, "put" | "get" | "link" | "resolve">;
 	/** Admit input without waiting: steer at the next tool or final boundary, or follow up after the run. */
@@ -149,6 +152,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const files = fileStore(join(paths.dataDir, "files.sqlite"), transferLimits, options.storage === "memory");
 	const transfer = fileTransfer(files, transferLimits, device.env, (id) => id === root.id);
 	const sandbox = new CodemodeSandbox();
+	const delegate = delegation(sandbox);
 	const extensions = [
 		transfer.extension,
 		...declareTools(
@@ -158,6 +162,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 				CodingTools,
 				defineExtension({ name: "memory", tools: memoryTools({ home: paths, write: false }) }),
 				...(options.extensions ?? []),
+				delegate.extension,
 			],
 			toolLimit,
 		),
@@ -174,7 +179,10 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		for (const extension of extensions) {
 			const file = disk.get(extension.name);
 			try {
-				if (file !== undefined && registry.snapshot().extension(extension.name) !== undefined)
+				if (
+					extension.name === delegate.childTools.name ||
+					(file !== undefined && registry.snapshot().extension(extension.name) !== undefined)
+				)
 					throw new Error(`Duplicate extension "${extension.name}"`);
 				registry.install(extension);
 			} catch (cause) {
@@ -182,6 +190,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 				throw new Error(`${file}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
 			}
 		}
+		registry.install(delegate.childTools);
 	} catch (error) {
 		files.close();
 		device.close();
@@ -232,6 +241,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const agent: Agent = {
 		id: root.id,
 		conversation: root,
+		harness,
 		eventJournal: services?.journal,
 		files: { put: files.put, get: files.get, link: files.link, resolve: files.resolve },
 		async submit(text, mode, context = BACKGROUND_CONTEXT) {

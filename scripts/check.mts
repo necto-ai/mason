@@ -71,3 +71,5 @@ try {
 	await agent.close();
 	await rm(home, { recursive: true, force: true });
 }
+
+await import("../examples/delegate/main.mts");

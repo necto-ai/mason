@@ -39,6 +39,15 @@ Use `agent.entries(limit?)` for an ascending transcript read (50 entries by defa
 view includes transcript entries and live, inbox, and usage documents. Always `await agent.close()` during shutdown.
 See [the terminal chat example](../../../examples/tui/main.mts) for a client that renders this view.
 
+## Inspect a delegated task
+
+When the model calls `delegate({ task })`, Mason waits for a one-task child conversation. The parent tool result
+contains up to 4,000 characters of the report, or describes why the child did not answer. In a `ToolResultEntry` for
+`delegate`, read `entry.model[0].details.conversationId` and pass it to `agent.harness.conversation(id, context)`.
+The child conversation's `entries()` and `watch()` expose the full transcript. Use the harness from trusted host code
+only, and authorize transcript access before showing a child to a client. The child is a record of the call, not a
+second chat to continue. See the [offline delegate example](../../../examples/delegate/main.mts).
+
 ## Transfer files
 
 ```ts

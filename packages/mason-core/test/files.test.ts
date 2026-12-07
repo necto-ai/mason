@@ -136,6 +136,7 @@ test("linked IDs persist without bytes and are opened by the authorized consumer
 		await assert.rejects(resolved.open(provider(false)), unavailable);
 		available = false;
 		await assert.rejects(resolved.open(provider(true)), unavailable);
+		assert.doesNotMatch(JSON.stringify(await agent.entries()), /link token|private provider diagnostic/);
 		await assert.rejects(agent.files.get(link.id), error("linked"));
 		assert.deepEqual(await agent.files.resolve(upload.id), { ...upload, kind: "snapshot" });
 		assert.deepEqual((await agent.files.get(upload.id)).bytes, bytes);
@@ -300,7 +301,15 @@ test("only final prose exports; refused targets preserve the answer and other sn
 	const { agent: reopened } = await createAgent({ home, faux: true, files: { maxFileBytes: 1 } });
 	try {
 		assert.equal(text((await reopened.entries()).at(-1)), projected);
-		assert.deepEqual((await reopened.files.get(outboundId(projected))).bytes, bytes);
+		const id = outboundId(projected);
+		assert.deepEqual(await reopened.files.resolve(id), {
+			kind: "snapshot",
+			id,
+			name: "value",
+			mediaType: "application/octet-stream",
+			size: bytes.length,
+		});
+		assert.deepEqual((await reopened.files.get(id)).bytes, bytes);
 	} finally {
 		await reopened.close();
 	}

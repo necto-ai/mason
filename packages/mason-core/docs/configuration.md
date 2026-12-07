@@ -74,6 +74,18 @@ To change only this setting in `service/settings.json`, add the `tools` field al
 { "tools": { "maxDeclared": 8 } }
 ```
 
+### Foreground delegation
+
+`delegate` is a direct model tool, discoverable through `tool_search` under the same declaration budget as other tools.
+It runs sequentially in the parent turn. The child uses the parent's model and existing Pi workspace and device. It gets a fixed prompt and only the four stock coding tools and
+Code Mode for composing them. It does not get memory tools, the parent's extension hooks or tools, or another
+`delegate`. The limit is 20 model turns; hitting it returns `turn_limit` to the parent. Stopping the parent stops the
+child and waits for it to be idle. Replay reuses the call's child and request rather than posting the task again;
+this is not an exactly-once guarantee for the child tools' side effects.
+
+The workspace is not an OS sandbox: the child uses the existing device permissions, including the coding shell's
+filesystem access. For isolation, arrange the device account and mounts accordingly.
+
 ## SSH execution device
 
 Set `ssh` in `createAgent` to run shell and workspace operations on another device. The host still runs Mason, its
