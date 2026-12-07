@@ -37,7 +37,7 @@ Paths are relative to the home directory:
 | `service/soul.md` | Agent instructions. |
 | `service/extensions/` | Trusted executable extensions, loaded only when the host opts in. |
 | `service/data/agent.sqlite` | Conversation state with default SQLite storage. |
-| `service/data/files.sqlite` | File snapshots and answer resolutions; file snapshots persist even with `storage: "memory"`. |
+| `service/data/files.sqlite` | Snapshots, linked-file records and answer resolutions; file IDs persist even with `storage: "memory"`. |
 | `agent/` | Profile, logs, and skills. Coding tools start in `agent/workspace/`. |
 
 If no settings file exists, `loadHomeConfig` seeds it with the default model. An existing settings file is never rewritten:
@@ -73,6 +73,18 @@ To change only this setting in `service/settings.json`, add the `tools` field al
 ```json
 { "tools": { "maxDeclared": 8 } }
 ```
+
+### Foreground delegation
+
+`delegate` is a direct model tool, discoverable through `tool_search` under the same declaration budget as other tools.
+It runs sequentially in the parent turn. The child uses the parent's model and existing Pi workspace and device. It gets a fixed prompt and only the four stock coding tools and
+Code Mode for composing them. It does not get memory tools, the parent's extension hooks or tools, or another
+`delegate`. The limit is 20 model turns; hitting it returns `turn_limit` to the parent. Stopping the parent stops the
+child and waits for it to be idle. Replay reuses the call's child and request rather than posting the task again;
+this is not an exactly-once guarantee for the child tools' side effects.
+
+The workspace is not an OS sandbox: the child uses the existing device permissions, including the coding shell's
+filesystem access. For isolation, arrange the device account and mounts accordingly.
 
 ## SSH execution device
 
@@ -165,13 +177,14 @@ Set `files` in code when opening the agent. Each option takes a positive safe in
 
 | Option | Default | Meaning |
 | --- | ---: | --- |
-| `files.maxFileBytes` | 25 MiB | Largest upload, submitted attachment, or exported file (up to 256 MiB). |
+| `files.maxFileBytes` | 25 MiB | Largest upload, submitted snapshot, or exported file (up to 256 MiB). |
 | `files.maxMessageFiles` | 10 | Most distinct references per message; repeat markers count once. |
-| `files.maxMessageBytes` | 100 MiB | Total bytes allowed across distinct files in a message. |
+| `files.maxMessageBytes` | 100 MiB | Total bytes allowed across distinct snapshots in a message. |
 | `files.retentionDays` | 90 | Days after storage before `files.get` reports expiry (up to 365,000). |
 
 Changing retention affects new snapshots only. Mason reclaims expired bytes at startup and periodically while open;
-it retains metadata so IDs in old answers still report expiry. File IDs and snapshots stay scoped to the agent home.
+it retains metadata so IDs in old answers still report expiry. File IDs stay scoped to the agent home. Linked files
+count toward `maxMessageFiles`, but not snapshot size or expiry limits; their source controls access and availability.
 
 Transfer uses the same Pi device as the tools. The device needs `python3` on `PATH` and POSIX descriptor-relative
 file operations to open each export path component without following symlinks. If the device cannot do this,

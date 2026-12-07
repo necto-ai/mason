@@ -28,8 +28,14 @@ export interface FileInfo {
 }
 export type FileUpload = Pick<FileInfo, "name"> & { readonly mediaType?: string; readonly bytes: Uint8Array };
 export type StoredFile = FileInfo & { readonly bytes: Uint8Array };
+export type FileLink = Omit<FileInfo, "id" | "mediaType"> & { readonly source: string; readonly mediaType?: string };
+export type FileReference = FileInfo &
+	(
+		| { readonly kind: "snapshot" }
+		| { readonly kind: "link"; open<T>(atSource: (source: string) => Promise<T>): Promise<T> }
+	);
 export class FileTransferError extends Error {
-	readonly code: "missing" | "expired" | "corrupt" | "limit";
+	readonly code: "missing" | "expired" | "corrupt" | "limit" | "linked" | "unavailable";
 	constructor(code: FileTransferError["code"], message: string) {
 		super(message);
 		this.name = "FileTransferError";
@@ -42,6 +48,13 @@ export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const mimeType = /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/;
 type FileRow = FileInfo & { expires: number; digest: string; actual: number | null };
 
+function checkDisplay(name: string, mediaType: string) {
+	if (typeof name !== "string" || !name.trim() || name.length > 1024 || /[\p{Cc}]/u.test(name))
+		throw new TypeError("Expected a display name of 1–1024 characters without controls");
+	if (typeof mediaType !== "string" || mediaType.length > 255 || !mimeType.test(mediaType))
+		throw new TypeError("Expected a MIME media type without parameters");
+}
+
 export function fileStore(path: string, limits: ReturnType<typeof fileLimits>, memory: boolean) {
 	closeSync(openSync(path, "a", 0o600));
 	const db = new DatabaseSync(path);
@@ -52,6 +65,9 @@ export function fileStore(path: string, limits: ReturnType<typeof fileLimits>, m
 			id TEXT PRIMARY KEY, name TEXT NOT NULL, mediaType TEXT NOT NULL, size INTEGER NOT NULL,
 			expires INTEGER NOT NULL, digest TEXT NOT NULL, bytes BLOB
 		) STRICT;
+		CREATE TABLE IF NOT EXISTS links (
+			id TEXT PRIMARY KEY, name TEXT NOT NULL, mediaType TEXT NOT NULL, size INTEGER NOT NULL, source TEXT NOT NULL
+		) STRICT;
 		CREATE ${memory ? "TEMP" : ""} TABLE IF NOT EXISTS answers (id INTEGER PRIMARY KEY, resolution TEXT) STRICT;
 	`);
 	const insert = db.prepare("INSERT INTO files VALUES (?, ?, ?, ?, ?, ?, ?)");
@@ -59,6 +75,10 @@ export function fileStore(path: string, limits: ReturnType<typeof fileLimits>, m
 		"SELECT id, name, mediaType, size, expires, digest, length(bytes) AS actual FROM files WHERE id = ?",
 	);
 	const payload = db.prepare("SELECT bytes FROM files WHERE id = ?");
+	const insertLink = db.prepare("INSERT INTO links VALUES (?, ?, ?, ?, ?)");
+	const lookupLink = db.prepare("SELECT * FROM links WHERE id = ?");
+	const linked = (id: string) =>
+		(uuid.test(id) ? lookupLink.get(id) : undefined) as (FileInfo & { source: string }) | undefined;
 	const answer = db.prepare("SELECT resolution FROM answers WHERE id = ?");
 	const reserve = db.prepare("INSERT OR IGNORE INTO answers VALUES (?, NULL)");
 	const resolve = db.prepare("INSERT OR REPLACE INTO answers VALUES (?, ?)");
@@ -96,16 +116,45 @@ export function fileStore(path: string, limits: ReturnType<typeof fileLimits>, m
 	}
 	return {
 		async put({ name, mediaType = "application/octet-stream", bytes }: FileUpload): Promise<FileInfo> {
-			if (typeof name !== "string" || !name.trim() || name.length > 1024 || /[\p{Cc}]/u.test(name))
-				throw new TypeError("Expected a display name of 1–1024 characters without controls");
-			if (typeof mediaType !== "string" || mediaType.length > 255 || !mimeType.test(mediaType))
-				throw new TypeError("Expected a MIME media type without parameters");
+			checkDisplay(name, mediaType);
 			if (!(bytes instanceof Uint8Array)) throw new TypeError("File bytes must be a Uint8Array");
 			if (bytes.byteLength > limits.maxFileBytes)
 				throw new FileTransferError("limit", "Upload exceeds the per-file limit");
 			return store(name, new Uint8Array(bytes), mediaType);
 		},
-		get: async (id: string) => read(id),
+		async link({ name, mediaType = "application/octet-stream", size, source }: FileLink): Promise<FileInfo> {
+			checkDisplay(name, mediaType);
+			if (!Number.isSafeInteger(size) || size < 0) throw new RangeError("Expected a non-negative file size");
+			if (typeof source !== "string" || !source.trim() || source.length > 1024 || /[\p{Cc}]/u.test(source))
+				throw new TypeError("Expected a stable source key of 1–1024 characters without controls");
+			const id = randomUUID();
+			insertLink.run(id, name, mediaType, size, source);
+			return { id, name, mediaType, size };
+		},
+		async resolve(id: string): Promise<FileReference> {
+			const link = linked(id);
+			if (!link) {
+				const { name, mediaType, size } = info(id);
+				return { kind: "snapshot", id, name, mediaType, size };
+			}
+			const { source, ...display } = link;
+			return {
+				...display,
+				kind: "link",
+				async open(atSource) {
+					try {
+						return await atSource(source);
+					} catch {
+						throw new FileTransferError("unavailable", "Linked file can't be opened");
+					}
+				},
+			};
+		},
+		async get(id: string) {
+			if (linked(id)) throw new FileTransferError("linked", "Open the linked file at its source");
+			return read(id);
+		},
+		isLinked: (id: string) => linked(id) !== undefined,
 		info,
 		read,
 		reserve: (id: number) => reserve.run(id),

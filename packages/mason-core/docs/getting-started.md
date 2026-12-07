@@ -27,7 +27,7 @@ Use Linux, Node.js 26.4 or newer, and npm from the repository root. Mason runs T
    npm run check --prefix packages/mason-core
    ```
 
-Look for `turn: done`. The check uses a throwaway home and a scripted model, so it needs no credentials or model server.
+Look for `turn: done` and `delegate: done`. The check uses throwaway homes and a scripted model, so it needs no credentials or model server.
 To see an extension call an application tool offline instead:
 
 ```sh

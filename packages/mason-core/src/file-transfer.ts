@@ -87,7 +87,10 @@ export function fileTransfer(
 				for (const [, id] of refs) {
 					if (staged.has(id!)) continue;
 					try {
-						staged.set(id!, await stageFile(env, store.read(id!), context));
+						staged.set(
+							id!,
+							store.isLinked(id!) ? `[file:${id}]` : await stageFile(env, store.read(id!), context),
+						);
 					} catch {
 						staged.set(id!, unavailable);
 					}
@@ -157,7 +160,8 @@ export function fileTransfer(
 			const ids = new Set(inputRefs(text).map((ref) => ref[1]!));
 			if (ids.size > limits.maxMessageFiles) throw new FileTransferError("limit", "Too many files in one message");
 			let size = 0;
-			for (const id of ids) {
+			const snapshots = [...ids].filter((id) => !store.isLinked(id));
+			for (const id of snapshots) {
 				const { size: bytes } = store.info(id);
 				if (bytes > limits.maxFileBytes)
 					throw new FileTransferError("limit", "Attachment exceeds the per-file limit");
@@ -165,7 +169,7 @@ export function fileTransfer(
 			}
 			if (size > limits.maxMessageBytes)
 				throw new FileTransferError("limit", "Attachments exceed the message byte limit");
-			for (const id of ids) store.read(id);
+			for (const id of snapshots) store.read(id);
 		},
 		project,
 		reserve(entry: EntryRecord) {

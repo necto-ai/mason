@@ -74,7 +74,7 @@ test("1. only discovery tools are offered by default; memory writes remain unava
 			);
 			assert.deepEqual(
 				resolved.deferred.map((tool) => tool.name),
-				["read", "write", "edit", "bash", "memory_read", "memory_list", "memory_grep"],
+				["read", "write", "edit", "bash", "memory_read", "memory_list", "memory_grep", "delegate"],
 			);
 		} finally {
 			await agent.close();
@@ -358,7 +358,7 @@ test("7. extension opt-ins add to the budget and search loads other tools", asyn
 			}
 		};
 		assert.deepEqual(await names({}), ["tool_search", "codemode", "pinned"]);
-		assert.equal((await names({ tools: { maxDeclared: 20 } })).length, 11);
+		assert.equal((await names({ tools: { maxDeclared: 20 } })).length, 12);
 		assert.deepEqual(await names({ tools: { maxDeclared: 1 } }), ["tool_search", "pinned"]);
 
 		await writeFile(paths.settings, JSON.stringify({ tools: { maxDeclared: 1 } }));
