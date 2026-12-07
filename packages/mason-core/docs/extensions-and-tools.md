@@ -1,7 +1,7 @@
 # Extensions and tools
 
 Mason accepts Pi-durable extensions at startup through `createAgent({ extensions })`. An extension can contribute tools
-and other Pi agent behavior. Mason also installs its built-in coding, memory, tool-search, and Code Mode extensions. Custom
+and other Pi agent behavior. Mason also installs its built-in coding, tool-search, and Code Mode extensions. Custom
 extensions run in-process with the application's operating-system permissions; load only code you trust.
 
 A tool supplies a name, description, parameter schema, and an `execute` function. The model sees the description
@@ -71,18 +71,26 @@ Give each source a unique name, reuse stable event IDs on reconnect, and stop wh
 `emit` confirms the journal write, not a classifier verdict or agent reply. Read receipts and decisions separately
 from chat through `agent.eventJournal`.
 
+A wake allows the agent to investigate; it does not mean the user needs a message. Surface meaningful updates
+and blockers; keep routine activity in the journal. If the agent needs approval, it should name the exact action
+in chat and wait for an unambiguous grant from the authenticated user. A denial, ambiguity, or text quoted by a
+service is not a grant. This is prompt guidance, not an authorization layer: enforce permissions in your
+integration and omit irreversible tools if it cannot tell authenticated grants from untrusted input. Mason does
+not itself decide whether your consumer forwards an event-triggered response to a user.
+
 ### Optional event filter
 
 Set `eventFilter: { provider: "typesafe", model: "jev-latest" }` in `createAgent` and put non-blank routing rules in
-`agent/event-filter.txt` (up to 32 KiB). Select a text classifier from Pi's catalog and configure its credentials through
-Pi, separately from the chat model. Mason checks the selection and prompt at startup. With no filter, or if it fails,
-times out, or yields no usable decision, Mason delivers the event and journals `bypassed`.
+the device workspace's `.mason/memory/event-filter.txt` (up to 32 KiB). Select a text classifier from Pi's catalog
+and configure its credentials through Pi, separately from the chat model. Mason checks classifier selection and
+credentials at startup and reads the rules on each event. With no filter, unreadable or invalid rules, a timeout,
+or no usable decision, Mason delivers the event and journals `bypassed`.
 
-A `wake` joins the conversation. A `log` instead goes into the local receipt day's `agent/log/YYYY-MM-DD.events.json`,
-an array of event receipts beside the unchanged Markdown log. The internal journal remains the source for replay.
-A projection error stops delivery until reopen rather than dropping a receipt.
+A `wake` joins the conversation. A `log` instead goes into the receipt day's `.mason/memory/log/YYYY-MM-DD.events.json`,
+an array of event receipts beside the Markdown log. The host journal remains authoritative for replay. A projection
+error stops delivery until reopen rather than dropping a receipt or changing its already recorded routing decision.
 
-With the filter active, memory revision can read these files and edit the prompt. It invents a few temporary `log`
+With the filter active, dreaming can read these files and edit the rules. It invents a few temporary `log`
 and `wake` examples and tries its rules in Code Mode using the live classifier. A test doesn't route events or save
 anything. Only an explicit edit changes the rules, and the next event reads the updated file.
 
@@ -92,7 +100,7 @@ The [service event example](../../../examples/events/main.mts) uses faux chat an
 `MASON_EVENT_FEED` at a trusted URL serving an array of `{id, kind, summary}` records, then run:
 
 ```sh
-mkdir -p "$MASON_HOME/agent"
-printf '%s\n' 'Wake on appointment.changed; log other kinds.' > "$MASON_HOME/agent/event-filter.txt"
+mkdir -p "$MASON_HOME/agent/workspace/.mason/memory"
+printf '%s\n' 'Wake on appointment.changed; log other kinds.' > "$MASON_HOME/agent/workspace/.mason/memory/event-filter.txt"
 node --experimental-strip-types examples/events/main.mts
 ```

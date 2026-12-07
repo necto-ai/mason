@@ -94,10 +94,10 @@ test("bad modules fail with their path; inline startup never imports them", asyn
 test("duplicate extension names identify the disk file and never replace built-ins", async (t) => {
 	const { dir, load } = await fixture(t);
 	await load();
-	await writeFile(join(dir, "a.mjs"), 'export default { name: "memory" };');
+	await writeFile(join(dir, "a.mjs"), 'export default { name: "prompt" };');
 	const config = await load();
 	const open = () => createAgent({ ...config, faux: true, storage: "memory" });
-	await assert.rejects(open, /a\.mjs: Duplicate extension "memory"/);
-	await writeFile(join(dir, "b.mjs"), 'export default { name: "memory" };');
-	await assert.rejects(load, /b\.mjs: Duplicate extension "memory" \(also in .*a\.mjs\)/);
+	await assert.rejects(open, /a\.mjs: Duplicate extension "prompt"/);
+	await writeFile(join(dir, "b.mjs"), 'export default { name: "prompt" };');
+	await assert.rejects(load, /b\.mjs: Duplicate extension "prompt" \(also in .*a\.mjs\)/);
 });

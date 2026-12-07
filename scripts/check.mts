@@ -1,23 +1,25 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { AssistantEntry, createAgent, ToolResultEntry } from "../packages/mason-core/index.ts";
 
 const readProfile = `
-if (!(await searchTools("memory_read")).some((tool) => tool.name === "memory_read")) {
-	throw new Error("memory_read was not discoverable");
+if (!(await searchTools("read")).some((tool) => tool.name === "read")) {
+	throw new Error("read was not discoverable");
 }
-return await tools.memory_read({ path: "profile.md" });`;
+return await tools.read({ path: ".mason/memory/profile.md" });`;
 
 const home = await mkdtemp(join(tmpdir(), "mason-check-"));
+const memoryRoot = join(home, "agent", "workspace", ".mason", "memory");
+const profile = join(memoryRoot, "profile.md");
 const { agent } = await createAgent({
 	home,
 	faux: [
 		...Array.from({ length: 5 }, () => ({ call: "codemode", arguments: { code: readProfile } })),
 		"I read the profile.",
-		{ call: "memory_read", arguments: { path: "profile.md" } },
-		{ call: "memory_write", arguments: { path: "profile.md", content: "They build boats with oak keels.\n" } },
+		{ call: "tool_search", arguments: { query: "write", limit: 1 } },
+		{ call: "write", arguments: { path: ".mason/memory/profile.md", content: "They build boats with oak keels.\n" } },
 		"I updated the profile.",
 		"The person builds boats.",
 	],
@@ -28,7 +30,8 @@ try {
 	if (initial.tools.map((tool) => tool.name).join(",") !== "tool_search,codemode") {
 		throw new Error("expected only tool_search and codemode to be offered initially");
 	}
-	await writeFile(join(home, "agent", "profile.md"), "They are a boat builder.\n");
+	await mkdir(memoryRoot, { recursive: true });
+	await writeFile(profile, "They are a boat builder.\n");
 	const submission = await agent.submit("hello, who are you?", "followUp");
 	const turn = await submission.wait(context);
 	const entries = await agent.entries(50);
@@ -40,10 +43,10 @@ try {
 	if (
 		!entries.some((entry) => ToolResultEntry.is(entry) && JSON.stringify(entry).includes("They are a boat builder."))
 	) {
-		throw new Error("memory_read did not run");
+		throw new Error("read did not run");
 	}
-	if ((await agent.conversation.agent(context)).tools.some((tool) => tool.name === "memory_read")) {
-		throw new Error("a Code Mode call must not add memory_read to the model's tools");
+	if ((await agent.conversation.agent(context)).tools.some((tool) => tool.name === "read")) {
+		throw new Error("a Code Mode call must not add read to the model's tools");
 	}
 	await agent.conversation.submit(
 		{
@@ -52,21 +55,21 @@ try {
 		},
 		context,
 	);
-	await agent.revise(context);
+	await agent.dream(context);
 	await agent.conversation.waitForIdle(context);
 	await agent.compact(context);
 	await agent.conversation.waitForIdle(context);
 	const compacted = await agent.entries();
-	const revision = compacted.find((entry) => entry.kind === "mason.revision");
+	const dream = compacted.find((entry) => entry.kind === "mason.dream");
 	if (
-		revision === undefined ||
-		!JSON.stringify(revision.data).includes('"outcome":"revised"') ||
-		!compacted.some((entry) => entry.kind === "pi.compaction" && entry.id > revision.id) ||
-		!(await readFile(join(home, "agent", "profile.md"), "utf8")).includes("oak keels")
+		dream === undefined ||
+		!JSON.stringify(dream.data).includes('"outcome":"dreamed"') ||
+		!compacted.some((entry) => entry.kind === "pi.compaction" && entry.id > dream.id) ||
+		!(await readFile(profile, "utf8")).includes("oak keels")
 	) {
-		throw new Error("revision or compaction did not complete");
+		throw new Error("dreaming or compaction did not complete");
 	}
-	console.log("revision: wrote profile.md; compaction: summarized the transcript");
+	console.log("dream: wrote profile.md; compaction: summarized the transcript");
 } finally {
 	await agent.close();
 	await rm(home, { recursive: true, force: true });

@@ -8,7 +8,6 @@ import {
 	type ConversationView,
 	configure,
 	createRegistry,
-	defineExtension,
 	type EntryRecord,
 	Harness,
 	type InboxState,
@@ -21,13 +20,12 @@ import {
 	type WatchHandle,
 } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { memoryTools } from "./src/agent-files.ts";
 import { delegation } from "./src/delegate.ts";
 import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device.ts";
+import { createDreaming, dreamTurnLimit } from "./src/dreaming.ts";
 import { type EventFilterOptions, openEventFilter } from "./src/event-filter.ts";
 import { type MasonExtension, sourceName, startEvents } from "./src/events.ts";
 import { type FileOptions, fileLimits, fileStore } from "./src/file-store.ts";
@@ -39,6 +37,7 @@ import {
 	maintenanceLimits,
 	maintenancePolicy,
 } from "./src/maintenance.ts";
+import { deviceMemory } from "./src/memory.ts";
 import {
 	connectModels,
 	ensureCatalog,
@@ -49,7 +48,6 @@ import {
 	openModelRuntime,
 } from "./src/models.ts";
 import { DEFAULT_SOUL, promptExtension } from "./src/prompt.ts";
-import { revision } from "./src/revision.ts";
 import { extensionFiles } from "./src/settings.ts";
 import { declaredToolLimit, declareTools, type ToolsOptions } from "./src/tools.ts";
 
@@ -83,10 +81,10 @@ export interface AgentOptions {
 	readonly tools?: ToolsOptions;
 	readonly soul?: string;
 	readonly faux?: boolean | readonly FauxStep[];
-	/** Disable automatic revision without disabling compaction. */
-	readonly revise?: boolean;
-	/** Maximum model turns per revision. Defaults to 20. */
-	readonly revisionMaxTurns?: number;
+	/** Set false to disable automatic dreaming without disabling compaction. */
+	readonly dreaming?: boolean;
+	/** Maximum model turns per dream. Defaults to 20. */
+	readonly dreamMaxTurns?: number;
 	readonly maintenance?: MaintenanceOptions;
 	readonly files?: FileOptions;
 	readonly ssh?: SshDeviceOptions;
@@ -113,7 +111,7 @@ export interface Agent {
 	submit(text: string, mode: "followUp" | "steer", context?: Context): Promise<Submission>;
 	entries(limit?: number, context?: Context): Promise<readonly EntryRecord[]>;
 	compact(context?: Context): Promise<TaskId>;
-	revise(context?: Context): Promise<TaskId>;
+	dream(context?: Context): Promise<TaskId>;
 	watch(context?: Context): Promise<WatchHandle<AgentView>>;
 	close(context?: Context): Promise<void>;
 }
@@ -122,12 +120,12 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const settings = modelSettings(options.model);
 	const toolLimit = declaredToolLimit(options.tools);
 	const limits = maintenanceLimits(options.maintenance);
+	const maxTurns = dreamTurnLimit(options.dreamMaxTurns);
 	const transferLimits = fileLimits(options.files);
-	const revisionMaxTurns = options.revisionMaxTurns === undefined ? 20 : options.revisionMaxTurns;
-	if (!Number.isSafeInteger(revisionMaxTurns) || revisionMaxTurns < 1)
-		throw new RangeError("revisionMaxTurns must be a positive integer");
 	const paths = homePaths(options.home ?? defaultHome(options.name));
-	await ensureHome(paths, options.soul ?? DEFAULT_SOUL);
+	const device = options.ssh === undefined ? localDevice(paths.workspaceDir) : sshDevice(options.ssh);
+	const memory = deviceMemory(device.env);
+	await ensureHome(paths, options.soul ?? DEFAULT_SOUL, options.ssh === undefined);
 	await ensureCatalog(paths);
 
 	const live = options.faux === undefined || options.faux === false ? await connectModels(settings, paths) : undefined;
@@ -135,7 +133,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const filter =
 		options.eventFilter === undefined
 			? undefined
-			: await openEventFilter(paths, live?.models ?? (await openModelRuntime(paths)), options.eventFilter);
+			: await openEventFilter(memory, live?.models ?? (await openModelRuntime(paths)), options.eventFilter);
 	const sources = options.extensions?.flatMap((extension) => extension.services ?? []) ?? [];
 	if (
 		sources.some(({ name }) => !sourceName.test(name)) ||
@@ -147,11 +145,10 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		throw new RangeError("The configured model must declare a positive context window");
 	const { softTokens, compaction } = maintenancePolicy(limits, model.contextWindow);
 	const registry = createRegistry();
-	const reviser = revision(paths, registry, revisionMaxTurns, filter);
-	const device = options.ssh === undefined ? localDevice(paths.workspaceDir) : sshDevice(options.ssh);
+	const sandbox = new CodemodeSandbox();
+	const dreams = createDreaming({ workspace: device.env.cwd, memory, registry, sandbox, toolLimit, maxTurns, filter, runtime: () => ({ root, harness }) });
 	const files = fileStore(join(paths.dataDir, "files.sqlite"), transferLimits, options.storage === "memory");
 	const transfer = fileTransfer(files, transferLimits, device.env, (id) => id === root.id);
-	const sandbox = new CodemodeSandbox();
 	const delegate = delegation(sandbox);
 	const extensions = [
 		transfer.extension,
@@ -160,15 +157,14 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 				createToolSearchExtension(),
 				createCodemodeExtension({ sandbox, models: false }),
 				CodingTools,
-				defineExtension({ name: "memory", tools: memoryTools({ home: paths, write: false }) }),
 				...(options.extensions ?? []),
 				delegate.extension,
 			],
 			toolLimit,
 		),
-		promptExtension(paths),
-		reviser.extension,
-		automaticMaintenance(() => ({ root, harness }), options.revise === false ? undefined : reviser.task, softTokens),
+		promptExtension(paths, dreams.foreground),
+		dreams.extension,
+		automaticMaintenance(() => ({ root, harness }), options.dreaming === false ? undefined : dreams.task, softTokens),
 	];
 	const disk = new Map<string, string>();
 	for (const extension of options.extensions ?? []) {
@@ -207,8 +203,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		{
 			models,
 			registry,
-			env: async ({ cwd }) =>
-				options.ssh === undefined && cwd === paths.agentDir ? new NodeExecutionEnv({ cwd }) : device.env,
+			env: async () => device.env,
 			settings: { extensions, compaction },
 			onReport: (report) => {
 				const message = report.error instanceof Error ? report.error.message : String(report.error);
@@ -237,7 +232,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		end() {},
 	});
 	harness.resume();
-	const services = sources.length ? await startEvents(harness, root, sources, paths, filter) : undefined;
+	const services = sources.length ? await startEvents(harness, root, sources, memory, filter) : undefined;
 	const agent: Agent = {
 		id: root.id,
 		conversation: root,
@@ -257,11 +252,8 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		compact(context = BACKGROUND_CONTEXT) {
 			return root.compact(undefined, context);
 		},
-		revise(context = BACKGROUND_CONTEXT) {
-			return root.commit(
-				(tx) => tx.createTask(reviser.task, null, { ownership: { kind: "conversation" } }),
-				context,
-			);
+		dream(context = BACKGROUND_CONTEXT) {
+			return dreams.request(context);
 		},
 		async watch(context = BACKGROUND_CONTEXT) {
 			return transfer.watch(await root.watch(context));

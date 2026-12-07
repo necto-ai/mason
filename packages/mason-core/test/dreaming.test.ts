@@ -6,30 +6,32 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { CompactionEntry, type TaskId } from "@earendil-works/pi-durable";
-import { type Agent, createAgent, type FauxStep, SystemEntry, ToolResultEntry, UserEntry } from "../index.ts";
+import { type Agent, createAgent, type FauxStep, ToolResultEntry, UserEntry } from "../index.ts";
 import { maintenanceLimits, maintenancePolicy } from "../src/maintenance.ts";
 
 const profile = "Their boats have an oak keel.\n";
 const skill = "---\nname: caulk\ndescription: Caulking the hull\n---\nUse oakum.\n";
-const read = (n: number): FauxStep => ({ call: "memory_read", arguments: { path: `evidence-${n}.md` } });
-const save = (path: string, content: string): FauxStep => ({ call: "memory_write", arguments: { path, content } });
-const revisions = async (agent: Agent) => (await agent.entries(200)).filter((entry) => entry.kind === "mason.revision");
+const memoryRoot = ".mason/memory";
+const read = (n: number): FauxStep => ({ call: "read", arguments: { path: `evidence-${n}.md` } });
+const save = (path: string, content: string): FauxStep => ({ call: "write", arguments: { path: `${memoryRoot}/${path}`, content } });
+const dreams = async (agent: Agent) => (await agent.entries(200)).filter((entry) => entry.kind === "mason.dream");
+const memoryPath = (home: string, ...segments: string[]) => join(home, "agent", "workspace", memoryRoot, ...segments);
 const children = (agent: Agent, ownerTaskId: TaskId) =>
 	agent.conversation.commit((tx) => tx.scanConversations({ ownerTaskId }, 2), context).then((page) => page.items);
 
 async function fixture(
 	t: TestContext,
 	faux: readonly FauxStep[],
-	revise = true,
+	dreaming = true,
 	storage: "sqlite" | "memory" = "memory",
 ) {
-	const home = await mkdtemp(join(tmpdir(), "mason-revision-"));
-	const { agent } = await createAgent({ home, storage, faux, revise, tools: { maxDeclared: 12 } });
+	const home = await mkdtemp(join(tmpdir(), "mason-dream-"));
+	const { agent } = await createAgent({ home, storage, faux, dreaming, tools: { maxDeclared: 12 } });
 	t.after(async () => {
 		await agent.close();
 		await rm(home, { recursive: true, force: true });
 	});
-	for (let n = 1; n <= 5; n++) await writeFile(join(home, "agent", `evidence-${n}.md`), `finding number ${n}\n`);
+	for (let n = 1; n <= 5; n++) await writeFile(join(home, "agent", "workspace", `evidence-${n}.md`), `finding number ${n}\n`);
 	return { agent, home };
 }
 
@@ -61,13 +63,13 @@ async function compact(agent: Agent) {
 	return { id, entry };
 }
 
-async function revise(agent: Agent) {
-	const id = await agent.revise(context);
+async function dream(agent: Agent) {
+	const id = await agent.dream(context);
 	await agent.conversation.waitForIdle(context);
 	return id;
 }
 
-test("manual revision preserves the round boundary and refreshes memory without compacting", async (t) => {
+test("manual dream preserves the round boundary and refreshes memory without compacting", async (t) => {
 	const { agent, home } = await fixture(t, [
 		read(1),
 		read(2),
@@ -81,29 +83,29 @@ test("manual revision preserves the round boundary and refreshes memory without 
 		"five done",
 		save("profile.md", profile),
 		save("skills/caulk/SKILL.md", skill),
-		"revision done",
+		"dream done",
 		"summary four",
 		"uses new memory",
 	]);
 	await finishFollowUp(agent, "What did the first four steps show?");
 	assert.equal((await agent.entries()).filter(ToolResultEntry.is).length, 4);
 	for (let i = 0; i < 3; i++) {
-		const id = await revise(agent);
+		const id = await dream(agent);
 		await compact(agent);
 		assert.deepEqual(await children(agent, id), []);
-		assert.deepEqual((await revisions(agent))[i]?.data, { taskId: id, outcome: "skipped", reason: "few-rounds" });
+		assert.deepEqual((await dreams(agent))[i]?.data, { taskId: id, outcome: "skipped", reason: "few-rounds" });
 	}
 	await finishFollowUp(agent, `And the fifth? ${"x".repeat(1_000)} tail beyond the cap`);
-	const id = await revise(agent);
+	const id = await dream(agent);
 	assert.equal((await agent.entries()).filter(CompactionEntry.is).length, 3);
 	const { entry } = await compact(agent);
 	const [child] = await children(agent, id);
 	assert.ok(child);
 	assert.equal((await children(agent, id)).length, 1);
-	const revision = (await revisions(agent))[3];
-	assert.deepEqual(revision?.data, { taskId: id, outcome: "revised", conversationId: child.id });
-	assert.equal(revision?.model, undefined);
-	assert.ok(revision && revision.id < entry.id);
+	const outcome = (await dreams(agent))[3];
+	assert.deepEqual(outcome?.data, { taskId: id, outcome: "dreamed", conversationId: child.id });
+	assert.equal(outcome?.model, undefined);
+	assert.ok(outcome && outcome.id < entry.id);
 	const childEntries = await agent.conversation.commit(
 		(tx) => tx.scanEntries({ conversationId: child.id }, 50),
 		context,
@@ -119,19 +121,16 @@ test("manual revision preserves the round boundary and refreshes memory without 
 		digest,
 		/finding number 1[\s\S]*finding number 2[\s\S]*finding number 3[\s\S]*finding number 4[\s\S]*finding number 5/,
 	);
-	assert.doesNotMatch(digest, /few-rounds|mason\.revision/);
+	assert.doesNotMatch(digest, /few-rounds|mason\.dream/);
 	const writes = childEntries.items.filter(ToolResultEntry.is);
 	assert.equal(writes.length, 2);
-	for (const write of writes) assert.ok(write.id < revision.id && JSON.stringify(write.model).includes("wrote "));
-	assert.equal(await readFile(join(home, "agent", "profile.md"), "utf8"), profile);
-	assert.equal(await readFile(join(home, "agent", "skills", "caulk", "SKILL.md"), "utf8"), skill);
+	for (const write of writes) assert.ok(write.id < outcome.id && JSON.stringify(write.model).includes("Successfully wrote"));
+	assert.equal(await readFile(memoryPath(home, "profile.md"), "utf8"), profile);
+	assert.equal(await readFile(memoryPath(home, "skills", "caulk", "SKILL.md"), "utf8"), skill);
 	await finishFollowUp(agent, "What do you remember?");
-	const system = (await agent.entries()).filter(SystemEntry.is).at(-1);
-	assert.match(JSON.stringify(system), /oak keel/);
-	assert.match(JSON.stringify(system), /Caulking the hull/);
 	const view = await agent.conversation.context(context);
-	assert.deepEqual(view.contributions[view.entries.findIndex((e) => e.id === revision.id)] ?? [], []);
-	assert.doesNotMatch(JSON.stringify(view.messages), /finding number 1|revision done/);
+	assert.deepEqual(view.contributions[view.entries.findIndex((e) => e.id === outcome.id)] ?? [], []);
+	assert.doesNotMatch(JSON.stringify(view.messages), /finding number 1|dream done/);
 });
 
 test("maintenance uses the earlier of the usage cap and remaining context limits", () => {
@@ -153,21 +152,21 @@ test("maintenance uses the earlier of the usage cap and remaining context limits
 	assert.throws(() => maintenanceLimits({ keepRecentTokens: 0 }), /positive integer/);
 });
 
-test("revisionMaxTurns rejects invalid limits", async () => {
-	for (const revisionMaxTurns of [0, -1, 1.5, Infinity]) {
-		await assert.rejects(createAgent({ revisionMaxTurns }), /revisionMaxTurns must be a positive integer/);
+test("dreamMaxTurns rejects invalid limits", async () => {
+	for (const dreamMaxTurns of [0, -1, 1.5, Infinity]) {
+		await assert.rejects(createAgent({ dreamMaxTurns }), /dreamMaxTurns must be a positive integer/);
 	}
 });
 
-test("manual compact does not revise even when revision is enabled and eligible", async (t) => {
+test("manual compact does not dream even when dreaming is enabled and eligible", async (t) => {
 	const { agent } = await fixture(t, [read(1), read(2), read(3), read(4), read(5), "answer", "summary"]);
 	await finishFollowUp(agent, "Collect findings");
 	const { id } = await compact(agent);
-	assert.deepEqual(await revisions(agent), []);
+	assert.deepEqual(await dreams(agent), []);
 	assert.deepEqual(await children(agent, id), []);
 });
 
-test("a thrown revision tool fails the revision, not the compaction, and doesn't move the boundary", async (t) => {
+test("a thrown dream tool fails the dream, not the compaction, and doesn't move the boundary", async (t) => {
 	const { agent, home } = await fixture(t, [
 		read(1),
 		read(2),
@@ -175,20 +174,20 @@ test("a thrown revision tool fails the revision, not the compaction, and doesn't
 		read(4),
 		read(5),
 		"answer",
-		save("skills/caulk/SKILL.md", skill),
-		"revision done",
+		save("profile.md", profile),
+		"dream done",
 		"summary",
 		"still answering",
 		save("profile.md", profile),
-		"second revision",
+		"second dream",
 		"next summary",
 	]);
 	await finishFollowUp(agent, "Collect findings");
-	const path = join(home, "agent", "profile.md");
-	await mkdir(path);
-	const failedId = await revise(agent);
+	const path = memoryPath(home, "profile.md");
+	await mkdir(path, { recursive: true });
+	const failedId = await dream(agent);
 	await compact(agent);
-	const [failedRevision] = await revisions(agent);
+	const [failedRevision] = await dreams(agent);
 	assert.deepEqual(failedRevision?.data, {
 		taskId: failedId,
 		outcome: "failed",
@@ -197,11 +196,11 @@ test("a thrown revision tool fails the revision, not the compaction, and doesn't
 	});
 	await finishFollowUp(agent, "Can you still answer?");
 	await rm(path, { recursive: true });
-	const successId = await revise(agent);
+	const successId = await dream(agent);
 	await compact(agent);
-	assert.deepEqual((await revisions(agent))[1]?.data, {
+	assert.deepEqual((await dreams(agent))[1]?.data, {
 		taskId: successId,
-		outcome: "revised",
+		outcome: "dreamed",
 		conversationId: (await children(agent, successId))[0]?.id,
 	});
 	assert.equal(await readFile(path, "utf8"), profile);
@@ -260,7 +259,7 @@ function reply(res: ServerResponse, reply: string | FauxStep, total = 12) {
 
 const five = [read(1), read(2), read(3), read(4), read(5), "findings recorded"];
 
-test("close after the write resumes the same revision and commits it once", { timeout: 15_000 }, async (t) => {
+test("close after the write resumes the same dream and commits it once", { timeout: 15_000 }, async (t) => {
 	const { agent: seeded, home } = await fixture(t, five, true, "sqlite");
 	await finishFollowUp(seeded, "Make findings");
 	await pad(seeded);
@@ -274,47 +273,49 @@ test("close after the write resumes the same revision and commits it once", { ti
 		requests++;
 		if (requests === 1) reply(res, save("profile.md", profile));
 		else if (requests === 2) held.resolve();
-		else reply(res, requests === 3 ? "revision done" : "summary");
+		else reply(res, requests === 3 ? "dream done" : "summary");
 	});
-	let { agent } = await createAgent({ home });
+	const open = () => createAgent({ home, tools: { maxDeclared: 12 } });
+	let { agent } = await open();
 	try {
-		const id = await agent.revise(context);
+		const id = await agent.dream(context);
 		await held.promise;
 		const [before] = await children(agent, id);
 		assert.ok(before);
-		assert.equal(await readFile(join(home, "agent", "profile.md"), "utf8"), profile);
-		assert.deepEqual(await revisions(agent), []);
+		assert.equal(await readFile(memoryPath(home, "profile.md"), "utf8"), profile);
+		assert.deepEqual(await dreams(agent), []);
 		assert.equal((await agent.entries()).some(CompactionEntry.is), false);
 		await agent.close();
-		({ agent } = await createAgent({ home }));
+		({ agent } = await open());
 		await agent.conversation.waitForIdle(context);
 		assert.deepEqual(
 			(await children(agent, id)).map((child) => child.id),
 			[before.id],
 		);
 		assert.deepEqual(
-			(await revisions(agent)).map((e) => e.data),
-			[{ taskId: id, outcome: "revised", conversationId: before.id }],
+			(await dreams(agent)).map((e) => e.data),
+			[{ taskId: id, outcome: "dreamed", conversationId: before.id }],
 		);
 		assert.equal((await agent.entries()).filter(CompactionEntry.is).length, 0);
-		assert.equal(await readFile(join(home, "agent", "profile.md"), "utf8"), profile);
+		assert.equal(await readFile(memoryPath(home, "profile.md"), "utf8"), profile);
 		assert.equal(requests, 3);
 		for (const body of bodies.slice(0, 3)) {
 			const { tools, messages } = JSON.parse(body);
 			assert.deepEqual(tools.map((tool: { function: { name: string } }) => tool.function.name).sort(), [
-				"memory_grep",
-				"memory_list",
-				"memory_read",
-				"memory_write",
+				"bash",
+				"edit",
+				"read",
+				"tool_search",
+				"write",
 			]);
-			assert.match(JSON.stringify(messages), /Revise this person's Mason memory/);
+			assert.match(JSON.stringify(messages), /Dream about this person's Mason memory/);
 		}
 	} finally {
 		await agent.close();
 	}
 });
 
-test("a timed-out revision is stopped and compaction still completes", { timeout: 15_000 }, async (t) => {
+test("a timed-out dream is stopped and compaction still completes", { timeout: 15_000 }, async (t) => {
 	const { agent: seeded, home } = await fixture(t, five, true, "sqlite");
 	await finishFollowUp(seeded, "Make findings");
 	await seeded.close();
@@ -328,11 +329,11 @@ test("a timed-out revision is stopped and compaction still completes", { timeout
 	t.mock.method(AbortSignal, "timeout", (ms: number) => timeout(ms === 90_000 ? 1000 : ms));
 	const { agent } = await createAgent({ home });
 	try {
-		const id = await revise(agent);
+		const id = await dream(agent);
 		await compact(agent);
 		await disconnected.promise;
-		assert.match(JSON.stringify(await revisions(agent)), /"outcome":"failed","reason":"timeout"/);
-		await assertReviserAborted(agent, id);
+		assert.match(JSON.stringify(await dreams(agent)), /"outcome":"failed","reason":"timeout"/);
+		await assertDreamAborted(agent, id);
 		await finishFollowUp(agent, "Are you still there?");
 		assert.equal(requests, 3);
 	} finally {
@@ -340,7 +341,7 @@ test("a timed-out revision is stopped and compaction still completes", { timeout
 	}
 });
 
-async function assertReviserAborted(agent: Agent, id: TaskId) {
+async function assertDreamAborted(agent: Agent, id: TaskId) {
 	const [child] = await children(agent, id);
 	assert.ok(child);
 	const submission = await agent.conversation.commit(
@@ -351,7 +352,7 @@ async function assertReviserAborted(agent: Agent, id: TaskId) {
 	assert.equal(submission.reason, "aborted");
 }
 
-test("cancelling revision stops its child without consuming the boundary", { timeout: 15_000 }, async (t) => {
+test("cancelling dream stops its child without consuming the boundary", { timeout: 15_000 }, async (t) => {
 	const { agent: seeded, home } = await fixture(t, five, true, "sqlite");
 	await finishFollowUp(seeded, "Make findings");
 	await pad(seeded);
@@ -363,21 +364,21 @@ test("cancelling revision stops its child without consuming the boundary", { tim
 		if (++requests === 1) {
 			res.once("close", disconnected.resolve);
 			held.resolve();
-		} else reply(res, requests === 2 ? "revision done" : "summary");
+		} else reply(res, requests === 2 ? "dream done" : "summary");
 	});
 	const { agent } = await createAgent({ home });
 	try {
-		const id = await agent.revise(context);
+		const id = await agent.dream(context);
 		await held.promise;
 		await agent.conversation.abort(context);
 		await disconnected.promise;
-		await assertReviserAborted(agent, id);
-		assert.deepEqual(await revisions(agent), []);
+		await assertDreamAborted(agent, id);
+		assert.deepEqual(await dreams(agent), []);
 		assert.equal((await agent.entries()).some(CompactionEntry.is), false);
-		const next = await revise(agent);
-		assert.deepEqual((await revisions(agent))[0]?.data, {
+		const next = await dream(agent);
+		assert.deepEqual((await dreams(agent))[0]?.data, {
 			taskId: next,
-			outcome: "revised",
+			outcome: "dreamed",
 			conversationId: (await children(agent, next))[0]?.id,
 		});
 		assert.equal(requests, 2);
@@ -402,13 +403,13 @@ test("absolute hard cap compacts before the next model request", { timeout: 15_0
 		await agent.conversation.waitForIdle(context);
 		assert.equal(requests.length, 2);
 		assert.match(requests[1]!, /hard-limit summary/);
-		assert.deepEqual(await revisions(agent), []);
+		assert.deepEqual(await dreams(agent), []);
 	} finally {
 		await agent.close();
 	}
 });
 
-test("automatic revision and compaction run in order before queued input", { timeout: 15_000 }, async (t) => {
+test("automatic dream and compaction run in order before queued input", { timeout: 15_000 }, async (t) => {
 	const { agent: seeded, home } = await fixture(t, five, true, "sqlite");
 	await finishFollowUp(seeded, "Remember the initial turn");
 	await pad(seeded);
@@ -418,7 +419,7 @@ test("automatic revision and compaction run in order before queued input", { tim
 	let nextRequest = "";
 	await provider(t, home, (body, res) => {
 		if (++requests === 1) reply(res, "first answer", 97_000);
-		else if (requests === 2) reply(res, "revision done");
+		else if (requests === 2) reply(res, "dream done");
 		else if (requests === 3) summary.resolve(res);
 		else {
 			nextRequest = body;
@@ -439,9 +440,9 @@ test("automatic revision and compaction run in order before queued input", { tim
 		assert.equal((await next.wait(context)).status, "done");
 		assert.match(nextRequest, /summary of early history/);
 		const [compaction] = (await agent.entries()).filter(CompactionEntry.is);
-		const [revision] = await revisions(agent);
-		assert.ok(revision && compaction && revision.id < compaction.id);
-		assert.match(JSON.stringify(revision.data), /"outcome":"revised"/);
+		const [dream] = await dreams(agent);
+		assert.ok(dream && compaction && dream.id < compaction.id);
+		assert.match(JSON.stringify(dream.data), /"outcome":"dreamed"/);
 		assert.equal(requests, 4);
 	} finally {
 		await agent.close();
