@@ -69,7 +69,7 @@ export { AssistantEntry, ResetEntry, SystemEntry, ToolResultEntry, UserEntry } f
 export type { SshDeviceOptions } from "./src/device.ts";
 export type { EventFilterOptions } from "./src/event-filter.ts";
 export type { MasonExtension, ServiceEvent } from "./src/events.ts";
-export type { FileInfo, FileOptions, FileUpload, StoredFile } from "./src/file-store.ts";
+export type { FileInfo, FileLink, FileOptions, FileReference, FileUpload, StoredFile } from "./src/file-store.ts";
 export { FileTransferError } from "./src/file-store.ts";
 export type { FauxStep, ModelSettings } from "./src/models.ts";
 export { loadHomeConfig } from "./src/settings.ts";
@@ -105,7 +105,7 @@ export interface Agent {
 	readonly id: ConversationId;
 	readonly conversation: Conversation;
 	readonly eventJournal?: Pick<Conversation, "entries">;
-	readonly files: Pick<ReturnType<typeof fileStore>, "put" | "get">;
+	readonly files: Pick<ReturnType<typeof fileStore>, "put" | "get" | "link" | "resolve">;
 	/** Admit input without waiting: steer at the next tool or final boundary, or follow up after the run. */
 	submit(text: string, mode: "followUp" | "steer", context?: Context): Promise<Submission>;
 	entries(limit?: number, context?: Context): Promise<readonly EntryRecord[]>;
@@ -233,7 +233,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		id: root.id,
 		conversation: root,
 		eventJournal: services?.journal,
-		files: { put: files.put, get: files.get },
+		files: { put: files.put, get: files.get, link: files.link, resolve: files.resolve },
 		async submit(text, mode, context = BACKGROUND_CONTEXT) {
 			if (mode !== "followUp" && mode !== "steer") throw new TypeError("Expected submission mode followUp or steer");
 			transfer.validate(text, context);

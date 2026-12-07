@@ -74,6 +74,28 @@ retrieve each ID and supply its own transport. A staged copy remains readable on
 workspaces for users who should not be able to read each other’s files. `agent.conversation` is the raw Pi interface;
 use `watch` and `entries` for the public attachment view. See the [offline file example](../../../examples/files/main.mts).
 
+### Link an external file
+
+```ts
+// Trusted integration code, not a model tool. Use a stable, non-secret source key.
+const { id } = await agent.files.link({ source: "reports:quarterly", name: "quarterly.csv", size: 1024 });
+// Hand off [file:<id>], never a source key, credential, or signed link.
+const file = await agent.files.resolve(id);
+if (file.kind === "link") {
+  await file.open((source) => reader.openAtSource(source)); // reader uses the consumer's existing authorization
+} else {
+  const { bytes } = await agent.files.get(id);
+  // Use the immutable snapshot bytes.
+}
+```
+
+Registration and resolution do no source I/O. `open` hands the registered key to trusted consumer code;
+that code must authorize and open directly at the source, not pass the key or a private URL to chat, or use
+Mason as a download proxy. `open` reports a rejected provider call as `unavailable` without exposing its
+error. `get` rejects link IDs with `linked`. A link's name, size, and media type are display metadata recorded
+at registration; the source controls current contents and availability. Linked IDs survive restarts, aren't staged
+or expired as snapshots, and remain opaque markers in model input. See the [fake-source example](../../../examples/linked-file/main.mts).
+
 Mason's default tools can inspect and edit the agent workspace. They run with the process's operating-system
 permissions; the workspace is not a sandbox. Load only trusted extensions and do not send sensitive conversation data
 to providers you do not trust. See [Extensions and tools](extensions-and-tools.md).

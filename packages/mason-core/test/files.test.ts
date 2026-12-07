@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -85,6 +85,82 @@ test("stored metadata, integrity, expiry and limit errors; rejected inputs are n
 		}
 	} finally {
 		await reopened.close();
+	}
+});
+
+test("linked IDs persist without bytes and are opened by the authorized consumer", async (t) => {
+	const { home, dbPath, workspace } = await fixture(t);
+	const { home: otherHome } = await fixture(t);
+	const source = "fake:object/42";
+	let available = true;
+	let version = "external content, first version";
+	let opens = 0;
+	const provider = (authorized: boolean) => async (key: string) => {
+		opens++;
+		assert.equal(key, source);
+		if (!authorized || !available) throw new Error("private provider diagnostic with a link token");
+		return version;
+	};
+	const first = (await createAgent({ home, faux: true })).agent;
+	const link = await first.files.link({ name: "external.txt", mediaType: "text/plain", size: 2 ** 32, source });
+	const upload = await first.files.put(file("snapshot"));
+	await first.close();
+	let modelInput: unknown;
+	const inspect = defineExtension({
+		name: "inspect-linked-request",
+		hooks: [
+			hook(GenerationTask, {
+				beforeRequest({ messages }) {
+					modelInput = messages.at(-1)?.content;
+					return undefined;
+				},
+			}),
+		],
+	});
+	const agent = (await createAgent({ home, faux: [marker(link.id)], extensions: [inspect] })).agent;
+	try {
+		assert.match(link.id, /^[\da-f-]{36}$/);
+		assert.equal((await (await agent.submit(marker(link.id), "followUp")).wait(context())).status, "done");
+		assert.equal(text((await agent.entries()).at(-1)), marker(link.id));
+		assert.ok(!JSON.stringify(await agent.entries()).includes(source));
+		assert.equal(modelInput, marker(link.id));
+		assert.ok(!(await readdir(workspace)).includes("inbox"));
+		const resolved = await agent.files.resolve(link.id);
+		assert.equal(resolved.kind, "link");
+		assert.deepEqual(JSON.parse(JSON.stringify(resolved)), { ...link, kind: "link" });
+		assert.equal(opens, 0);
+		assert.equal(await resolved.open(provider(true)), version);
+		version = "external content, second version";
+		assert.equal(await resolved.open(provider(true)), version);
+		const unavailable = { ...error("unavailable"), message: "Linked file can't be opened" };
+		await assert.rejects(resolved.open(provider(false)), unavailable);
+		available = false;
+		await assert.rejects(resolved.open(provider(true)), unavailable);
+		await assert.rejects(agent.files.get(link.id), error("linked"));
+		assert.deepEqual(await agent.files.resolve(upload.id), { ...upload, kind: "snapshot" });
+		assert.deepEqual((await agent.files.get(upload.id)).bytes, bytes);
+		const db = new DatabaseSync(dbPath);
+		try {
+			assert.deepEqual(
+				db
+					.prepare("SELECT id FROM files")
+					.all()
+					.map((row) => row.id),
+				[upload.id],
+			);
+		} finally {
+			db.close();
+		}
+		assert.ok(!(await readFile(dbPath)).includes("external content"));
+	} finally {
+		await agent.close();
+	}
+	const other = (await createAgent({ home: otherHome, faux: true })).agent;
+	try {
+		await assert.rejects(other.files.resolve(link.id), error("missing"));
+		await assert.rejects(other.submit(marker(link.id), "followUp"), error("missing"));
+	} finally {
+		await other.close();
 	}
 });
 
