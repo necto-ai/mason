@@ -23,9 +23,9 @@ and reopen the agent to apply edits; a running agent does not watch the file.
 
 ## Home files
 
-Opening an agent requires a real directory, even with inline config and `storage: "memory"`. The home is the
-source of truth for the profile, skills, and dated logs the agent reads and revises. In-memory storage applies
-to the conversation database, not those files. Mason creates missing home directories.
+Opening an agent requires a real directory on the Mason host, even with inline config and `storage: "memory"`.
+Mason creates missing host state directories. The execution device, not the host service directory, owns the
+profile, skills and dated logs. In-memory storage does not change where memory files live.
 
 Paths are relative to the home directory:
 
@@ -36,9 +36,9 @@ Paths are relative to the home directory:
 | `service/auth.json` | Provider credentials, read by Pi. |
 | `service/soul.md` | Agent instructions. |
 | `service/extensions/` | Trusted executable extensions, loaded only when the host opts in. |
-| `service/data/agent.sqlite` | Conversation state with default SQLite storage. |
+| `service/data/agent.sqlite` | Conversation state and the authoritative service-event journal with default SQLite storage. |
 | `service/data/files.sqlite` | Snapshots, linked-file records and answer resolutions; file IDs persist even with `storage: "memory"`. |
-| `agent/` | Profile, logs, and skills. Coding tools start in `agent/workspace/`. |
+| `agent/workspace/` | Default local device workspace and tool working directory. Not created for SSH agents. |
 
 If no settings file exists, `loadHomeConfig` seeds it with the default model. An existing settings file is never rewritten:
 
@@ -59,8 +59,9 @@ Unknown JSON fields and invalid settings are rejected by name. Pi's model catalo
 
 ## Tools
 
-A fresh conversation starts with `tool_search` and `codemode`. Coding, memory, and extension tools are deferred
-by default. Extensions can list their own tools in [`visibleTools`](extensions-and-tools.md#tool-discovery) to show
+A fresh conversation starts with `tool_search` and `codemode`. Coding and other tools are deferred by default.
+The prompt reports how many model-callable tools can still be discovered, without loading their schemas.
+Extensions can list their own tools in [`visibleTools`](extensions-and-tools.md#tool-discovery) to show
 them immediately, in addition to the budget.
 
 `tools.maxDeclared` is a positive safe integer, default **2**. Raise it to declare more tools at startup, or set it
@@ -190,7 +191,54 @@ Transfer uses the same Pi device as the tools. The device needs `python3` on `PA
 file operations to open each export path component without following symlinks. If the device cannot do this,
 Mason refuses the transfer rather than falling back to an unchecked read.
 
-## Context and memory revision
+## Device memory
+
+Give each agent its own persistent workspace. With SSH this is `ssh.workspaceDir`; locally it is
+`<home>/agent/workspace`. The tool working directory stays at the workspace root. Mason uses `.mason/memory/`
+inside that workspace for `profile.md`, `skills/<name>/SKILL.md`, and `log/YYYY-MM-DD.md`, plus optional event
+rules and receipt projections. New workspaces need no seed files. Normal turns and dreams use the same Pi
+`read`, `write`, and `edit` tools on workspace-relative paths; there are no `memory_*` tools.
+
+The device needs `python3` on `PATH` and POSIX descriptor-relative file operations. Mason bounds the live lookup to
+2 seconds and the memory section to 10,000 characters, including up to 4,800 for the profile and up to 30 skill
+pointers. It checks at most 128 direct entries under `skills/` and reads up to 2 KiB of frontmatter per skill file
+(up to 32 KiB total file size). Among valid scanned entries, newer skills are shown first. Use a lowercase directory
+name of up to 64 letters, digits and hyphens, with no leading, trailing or consecutive hyphens. Put a short
+`description` (up to 60 characters) in YAML frontmatter. `name` may be omitted as in v0.2; when given, use the
+directory name. Skills marked `disable-model-invocation: true` are not shown. Mason skips unsafe entries (including
+links) when assembling the prompt and does not inject skill bodies or logs. If it cannot reach or inspect memory,
+it reports the failure and continues chat without the section, then tries again on the next request. There is no
+host mirror, stale cache or fallback. Preserve the workspace when replacing the device.
+
+The workspace is **not** an isolation boundary. Mason's own memory discovery does not follow links out of the
+memory root, but Pi's general tools have the OS permissions of their execution account. Keep host credentials,
+trusted configuration and state out of the device and shared mounts. Local agents running as your login user can
+access what that user can access; use OS-level isolation if required.
+
+### Move v0.2 memory once
+
+Stop Mason and let active turns and revisions finish before upgrading. Keep the existing host home and its
+`service/` intact. Use the script from a checkout on the host and, for SSH, on the device (Bash and GNU tools).
+Use a new private archive path and append `--event-filter` to `pack` only if you use the filter:
+
+```sh
+bash scripts/move-v02-memory.sh pack "$MASON_HOME" /private/new-memory.tar
+# Local: same host and archive; SSH: copy only the archive and script over a trusted channel,
+# then run install on the device with its absolute workspace and archive paths.
+bash scripts/move-v02-memory.sh install /absolute/workspace /private/new-memory.tar
+```
+
+For local mode replace `/absolute/workspace` with `"$MASON_HOME/agent/workspace"`. The workspace must already
+exist. The script copies only `profile.md`, `skills/`, `log/` and optionally `event-filter.txt`, rejects links or
+special files when packing, and refuses to replace an existing `.mason/memory` (even if it is empty). Install
+only archives you packed and have kept private. No workspace files or `service/` files are moved. Before retiring
+old memory, inspect the copied files on the device, reopen the same Mason home, and verify a remembered fact,
+a skill read from its workspace-relative path, and filter routing if enabled. Keep the original until verified,
+then archive or remove just the old memory files and remove temporary archive copies. Do not remove the local
+`agent/workspace` along with old memory. Update embedder calls/options from `revise()` / `revise` /
+`revisionMaxTurns` to `dream()` / `dreaming` / `dreamMaxTurns`.
+
+## Context and dreaming
 
 These are TypeScript options only. Tune them if maintenance runs too often or the agent reaches the model's
 context limit before it can summarize. The used-token and remaining-token thresholds are alternatives: the first
@@ -203,11 +251,14 @@ one reached triggers that stage.
 | `maintenance.hardUsedTokens` | 300,000 | Block on compaction at this many used tokens. |
 | `maintenance.hardRemainingTokens` | 16,000 | Block on compaction when this few context tokens remain. |
 | `maintenance.keepRecentTokens` | 20,000 | Keep this many recent tokens out of the summary. |
-| `revise` | `true` | Set `false` to skip automatic memory revision, not compaction. |
-| `revisionMaxTurns` | 20 | Cap the number of model turns in a revision. |
+| `dreaming` | `true` | Set `false` to skip automatic dreams, not compaction or normal memory access. |
+| `dreamMaxTurns` | 20 | Cap the number of model turns in a dream. |
 
-Token thresholds and the revision turn limit must be positive safe integers. Soft thresholds must trigger before hard
-thresholds. See [the package entry point](../index.ts) for the full startup configuration.
+Call `agent.dream()` to request consolidation at a turn boundary. Manual `agent.compact()` does not dream. The
+soft-maintenance path considers a dream before compacting; at least five tool results since the last successful
+checkpoint are needed. A skipped, failed or cancelled dream doesn't consume that evidence. Dreams review a bounded
+transcript and do not inherit foreground integrations. Token thresholds and the dream turn limit must be positive
+safe integers. Soft thresholds must trigger before hard thresholds.
 
 ## Startup options
 
@@ -221,7 +272,7 @@ thresholds. See [the package entry point](../index.ts) for the full startup conf
 | `faux` | Code | Use a scripted model for offline runs. |
 | `files` | Code | Set the file-transfer size, count, and retention limits. |
 | `ssh` | Code or home JSON | Use a separate [SSH device](#ssh-execution-device) for tools and workspace I/O. |
-| `maintenance`, `revise`, `revisionMaxTurns` | Code | Set context and revision policies. |
+| `maintenance`, `dreaming`, `dreamMaxTurns` | Code | Set context and dreaming policies. |
 | `extensions` | Code or trusted home modules | Register [tools and services](extensions-and-tools.md#extensions-from-a-home). |
 | `eventFilter` | Code | Select a [Pi classifier for service events](extensions-and-tools.md#optional-event-filter). |
 

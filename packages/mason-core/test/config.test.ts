@@ -11,7 +11,7 @@ import { DEFAULT_SOUL } from "../src/prompt.ts";
 async function withHome(run: (dir: string) => Promise<void>): Promise<void> {
 	const dir = await mkdtemp(join(tmpdir(), "mason-config-"));
 	try {
-		await ensureHome(homePaths(dir), DEFAULT_SOUL);
+		await ensureHome(homePaths(dir), DEFAULT_SOUL, true);
 		await run(dir);
 	} finally {
 		await rm(dir, { recursive: true, force: true });

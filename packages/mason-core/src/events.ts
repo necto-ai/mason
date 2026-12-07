@@ -1,11 +1,8 @@
-import { readFileSync } from "node:fs";
 import { BACKGROUND_CONTEXT as background, withAbortSignal } from "@earendil-works/chord/context";
 import type * as Pi from "@earendil-works/pi-durable";
 import { defineDoc, defineEntry } from "@earendil-works/pi-durable";
-import { eventFile, replaceFile } from "./agent-files.ts";
 import type { EventFilter } from "./event-filter.ts";
-import type { Home } from "./home.ts";
-import { today } from "./memory.ts";
+import type { DeviceMemory } from "./memory.ts";
 
 export type ServiceEvent = { readonly id: string; readonly kind: string; readonly summary: string };
 export type Receipt = ServiceEvent & { readonly source: string; readonly at: number };
@@ -16,14 +13,6 @@ export function validateEvent({ id, kind, summary }: ServiceEvent) {
 		throw new TypeError("Invalid service event");
 }
 
-function project(home: Home, event: Receipt) {
-	const { real, info } = eventFile(home, `log/${today(new Date(event.at))}.events.json`);
-	// shortcut: rewrites one receipt day's JSON, change the projection format if daily volume makes this expensive.
-	const events: Receipt[] = info ? JSON.parse(readFileSync(real, "utf8")) : [];
-	if (!events.some(({ source, id }) => source === event.source && id === event.id)) {
-		replaceFile(real, `${JSON.stringify([...events, event], null, 2)}\n`);
-	}
-}
 type SourceContext = { signal: AbortSignal; emit(event: ServiceEvent): Promise<void> };
 type Source = { readonly name: string; run(context: SourceContext): Promise<void> };
 export type MasonExtension = Pi.Extension & {
@@ -45,7 +34,7 @@ export async function startEvents(
 	harness: Pi.Harness,
 	root: Pi.Conversation,
 	sources: readonly Source[],
-	home: Home,
+	memory: DeviceMemory,
 	filter?: EventFilter,
 ) {
 	const state = await root.commit(async (tx) => {
@@ -81,7 +70,7 @@ export async function startEvents(
 						await root.commit(async (tx) => {
 							(await tx.doc(State)).pendingLog = id;
 						}, context);
-					project(home, event);
+					await memory.project(event, context);
 				}
 				await root.commit(async (tx) => {
 					const submissionId =

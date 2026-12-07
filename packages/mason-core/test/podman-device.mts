@@ -26,7 +26,7 @@ const leaked = join(fixture, "host-leak");
 const uploadBytes = Uint8Array.from({ length: 1024 }, (_, i) => i % 251);
 
 const open = (steps: readonly FauxStep[]) =>
-	createAgent({ home, ssh, faux: steps, revise: false, tools: { maxDeclared: 12 } });
+	createAgent({ home, ssh, faux: steps, dreaming: false, tools: { maxDeclared: 12 } });
 
 async function submit(agent: Awaited<ReturnType<typeof open>>["agent"], text: string) {
 	const submission = await agent.submit(text, "followUp");

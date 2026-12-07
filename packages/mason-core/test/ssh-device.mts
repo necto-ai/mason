@@ -26,7 +26,7 @@ async function run(suffix: string, device: SshDeviceOptions, step: FauxStep) {
 		home,
 		ssh: device,
 		faux: [step, "Finished"],
-		revise: false,
+		dreaming: false,
 		tools: { maxDeclared: 12 },
 	});
 	try {
@@ -35,7 +35,7 @@ async function run(suffix: string, device: SshDeviceOptions, step: FauxStep) {
 	} finally {
 		await agent.close();
 	}
-	const reopened = await createAgent({ home, ssh: device, faux: true, revise: false });
+	const reopened = await createAgent({ home, ssh: device, faux: true, dreaming: false });
 	try {
 		return JSON.stringify((await reopened.agent.entries()).filter(ToolResultEntry.is));
 	} finally {
@@ -102,7 +102,7 @@ try {
 		ssh: { ...ssh, port: address.port },
 		tools: { maxDeclared: 12 },
 		faux: [{ call: "bash", arguments: { command: "echo must-not-run" } }, "Finished"],
-		revise: false,
+		dreaming: false,
 	});
 	try {
 		const signal = AbortSignal.timeout(10_000);

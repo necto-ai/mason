@@ -196,7 +196,7 @@ test("a failed submission exposes pi-durable's settlement and watched failure", 
 		home: await homeFor(t),
 		storage: "memory",
 		tools: { maxDeclared: 12 },
-		faux: [{ call: "memory_list", arguments: {} }],
+		faux: [{ call: "read", arguments: { path: "missing.md" } }],
 	});
 	t.after(() => agent.close());
 	await agent.conversation.configure({ maxTurns: 1 }, context);
