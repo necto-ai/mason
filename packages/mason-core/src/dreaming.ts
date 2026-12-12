@@ -21,18 +21,26 @@ import {
 	type TaskId,
 	type TaskRuntime,
 	ToolResultEntry,
+	type Tx,
 } from "@earendil-works/pi-durable";
 import type { DeviceMemory } from "./memory.ts";
 import { MissedMemory } from "./prompt.ts";
 
 // Keep the v0.2 entry kind readable and treat completed revisions as evidence checkpoints.
 const RevisionEntry = defineEntry<{ outcome: string }>("mason.revision");
-const DreamEntry = defineEntry<{
-	taskId: TaskId;
-	outcome: "dreamed" | "skipped" | "failed";
-	reason?: string;
-	conversationId?: ConversationId;
-}>("mason.dream");
+type DreamResult = { taskId: TaskId; outcome: "dreamed" | "skipped" | "failed"; reason?: string };
+const DreamEntry = defineEntry<DreamResult & { conversationId?: ConversationId }>("mason.dream");
+
+// Pi mounts a fixed set of documents. Keep presentation beside compactions in the existing conversation view.
+export type MasonLiveState = LiveState & {
+	masonDream?: { running?: TaskId; last?: DreamResult | { taskId: TaskId; outcome: "aborted" } };
+};
+async function status(tx: Tx, api: DreamRuntime) {
+	const live: MasonLiveState = await tx.doc(LiveDoc, api.conversationId);
+	live.masonDream ??= {};
+	return live.masonDream;
+}
+
 type Boundary = { id?: TaskId; after?: TaskId; first?: EntryId };
 const Pending = defineDoc<Boundary>({
 	kind: "mason.pending-dream",
@@ -125,7 +133,12 @@ export function createDreaming(config: {
 		initial: (_: null): { phase: "revise" } => ({ phase: "revise" }),
 		phases: { revise: (_, api, context) => dream(api, context) },
 		async abort(_, api, context) {
-			await api.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
+			await api.commit(async (tx) => {
+				const view = await status(tx, api);
+				if (view.running === api.taskId) delete view.running;
+				view.last = { taskId: api.taskId, outcome: "aborted" };
+				return { status: "terminal", outcome: { status: "aborted" } };
+			}, context);
 		},
 	});
 
@@ -140,6 +153,10 @@ export function createDreaming(config: {
 				after = run?.taskId !== after && sameRun(pending, run) ? run?.taskId : undefined;
 			}
 		}
+		await api.commit(async (tx) => {
+			(await status(tx, api)).running = api.taskId;
+			return undefined;
+		}, context);
 		let id: ConversationId | undefined;
 		let reason: string | undefined;
 		try {
@@ -177,9 +194,12 @@ export function createDreaming(config: {
 			reason ??= "dream-error";
 		}
 		const outcome = reason === undefined ? "dreamed" : reason === "few-rounds" ? "skipped" : "failed";
-		const data = { taskId: api.taskId, outcome, reason, conversationId: id } as const;
+		const result: DreamResult = { taskId: api.taskId, outcome, ...(reason === undefined ? {} : { reason }) };
 		await api.commit(async (tx) => {
-			await tx.appendEntry(DreamEntry, api.conversationId, { data });
+			const view = await status(tx, api);
+			delete view.running;
+			view.last = result;
+			await tx.appendEntry(DreamEntry, api.conversationId, { data: { ...result, conversationId: id } });
 			return { status: "terminal", outcome: { status: "completed", result: null } };
 		}, context);
 	}
