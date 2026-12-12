@@ -6,7 +6,6 @@ import type { SshDeviceOptions } from "./device.ts";
 import { type MasonExtension, sourceName } from "./events.ts";
 import { defaultHome, home } from "./home.ts";
 import { DEFAULT_MODEL_SETTINGS, modelSettings } from "./models.ts";
-import { declaredToolLimit, type ToolsOptions } from "./tools.ts";
 
 function record(value: unknown, label: string, keys: readonly string[]): Record<string, unknown> {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -131,14 +130,9 @@ export async function loadHomeConfig(rootPath = defaultHome(), options: { readon
 	} catch (error) {
 		throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`);
 	}
-	const root = record(parsed, path, ["provider", "model", "thinking", "tools", "ssh"]);
+	const root = record(parsed, path, ["provider", "model", "thinking", "ssh"]);
 	const model = modelSettings(root, `${path}: `);
 	const ssh = root.ssh === undefined ? undefined : sshSettings(root.ssh, `${path}: `);
-	let tools: ToolsOptions | undefined;
-	if (root.tools !== undefined) {
-		const fields = record(root.tools, `${path}: tools`, ["maxDeclared"]);
-		if (fields.maxDeclared !== undefined) tools = { maxDeclared: declaredToolLimit(fields, `${path}: `) };
-	}
 	const extensions = options.extensions === true ? await loadExtensions(join(serviceDir, "extensions")) : undefined;
-	return { home: rootPath, model, ...(tools && { tools }), ...(ssh && { ssh }), ...(extensions && { extensions }) };
+	return { home: rootPath, model, ...(ssh && { ssh }), ...(extensions && { extensions }) };
 }

@@ -25,8 +25,7 @@ const shared = join(fixture, "workspace");
 const leaked = join(fixture, "host-leak");
 const uploadBytes = Uint8Array.from({ length: 1024 }, (_, i) => i % 251);
 
-const open = (steps: readonly FauxStep[]) =>
-	createAgent({ home, ssh, faux: steps, revise: false, tools: { maxDeclared: 12 } });
+const open = (steps: readonly FauxStep[]) => createAgent({ home, ssh, faux: steps, dreaming: false });
 
 async function submit(agent: Awaited<ReturnType<typeof open>>["agent"], text: string) {
 	const submission = await agent.submit(text, "followUp");
@@ -42,6 +41,7 @@ const inspect: FauxStep = {
 	arguments: {
 		command: [
 			". /etc/os-release",
+			"echo device-memory > agent/profile.md",
 			'printf "%s\\n" "$PRETTY_NAME"',
 			'printf "%s" "$PRETTY_NAME" > device.txt',
 			'printf "%s" "$HOME" > home.txt',
@@ -67,6 +67,7 @@ try {
 
 assert.match(await readFile(join(shared, "device.txt"), "utf8"), /^Ubuntu 24\.04/);
 assert.equal(await readFile(join(shared, "marker.txt"), "utf8"), "container");
+assert.equal(await readFile(join(home, "agent", "profile.md"), "utf8"), "device-memory\n");
 assert.equal(await readFile(join(shared, "home.txt"), "utf8"), "/root");
 assert.equal(await readFile(join(shared, "cwd.txt"), "utf8"), "/workspace");
 assert.equal(existsSync(join(shared, "host-visible.txt")), false);

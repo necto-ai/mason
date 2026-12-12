@@ -1,35 +1,73 @@
-import { TOOL_SEARCH_TOOL_NAME } from "@earendil-works/pi-durable/tool-search";
-import type { MasonExtension } from "./events.ts";
+import { defineExtension, defineTool, section, type ToolRegistration } from "@earendil-works/pi-durable";
+import { createToolSearchTool } from "@earendil-works/pi-durable/tool-search";
+import { createBashTool, createReadTool } from "@earendil-works/pi-durable/tools";
+import { type McpClient, toLlmContent } from "@earendil-works/pi-mcp";
+import { obj, str } from "@earendil-works/pi-schema";
 
-export interface ToolsOptions {
-	/** Maximum initial tool declarations, including tool_search and codemode, before extension opt-ins. Defaults to 2. */
-	readonly maxDeclared?: number;
-}
+const read = createReadTool();
+const image = defineTool({
+	name: "read_image",
+	structuredOutputSchema: read.structuredOutputSchema,
+	description: "Read an image on the device as an attachment (JPEG, PNG, GIF or WebP). Use bash for text.",
+	parameters: obj({ path: str() }),
+	async execute({ path }, api, context) {
+		const result = await read.execute({ path }, api, context);
+		if (!result.isError && result.output?.[0]?.type !== "image")
+			throw new Error("Not a supported image. Use bash for text.");
+		return result;
+	},
+});
+export const deviceTools = defineExtension({
+	name: "device",
+	tools: [createBashTool(), image, createToolSearchTool()],
+});
 
-export function declaredToolLimit(options: { readonly maxDeclared?: unknown } = {}, prefix = ""): number {
-	if (options === null || typeof options !== "object" || Array.isArray(options)) {
-		throw new TypeError(`${prefix}tools must be an object`);
+export type McpTools = Pick<McpClient, "listTools" | "callTool">;
+
+export async function mcpExtension(servers: Readonly<Record<string, McpTools>>) {
+	const names = Object.keys(servers).sort();
+	const tools: ToolRegistration[] = [];
+	const seen = new Set<string>();
+	for (const server of names) {
+		const client = servers[server]!;
+		if (!/^[a-zA-Z0-9_-]{1,40}$/.test(server) || server.includes("__"))
+			throw new TypeError(`Invalid MCP name: ${server}`);
+		for (const tool of await client.listTools()) {
+			const name = `mcp__${server}__${tool.name}`;
+			if (seen.has(name) || !/^[a-zA-Z0-9_-]{1,128}$/.test(name))
+				throw new TypeError(`Invalid or duplicate MCP tool: ${name}`);
+			seen.add(name);
+			tools.push({
+				name,
+				description: tool.description || tool.name,
+				parameters: tool.inputSchema,
+				deferred: true,
+				async execute(args, _api, context) {
+					const result = await client.callTool(tool.name, args as Record<string, unknown>, {
+						signal: context.abortSignal,
+					});
+					return { output: toLlmContent(result), isError: result.isError };
+				},
+			});
+		}
 	}
-	const cap = options.maxDeclared === undefined ? 2 : options.maxDeclared;
-	if (typeof cap !== "number" || !Number.isSafeInteger(cap) || cap < 1) {
-		throw new RangeError(`${prefix}tools.maxDeclared must be a positive safe integer`);
-	}
-	return cap;
-}
-
-export function declareTools(extensions: readonly MasonExtension[], cap: number): readonly MasonExtension[] {
-	let remaining = cap - 1;
-	return extensions.map((extension) => {
-		if (extension.tools === undefined) return extension;
-		return {
-			...extension,
-			tools: extension.tools.map((tool) => {
-				if (tool.name === TOOL_SEARCH_TOOL_NAME || tool.deferred || tool.callers?.includes("model") === false)
-					return tool;
-				return extension.visibleTools?.includes(tool.name) || remaining-- > 0
-					? tool
-					: { ...tool, deferred: true as const };
-			}),
-		};
+	const limit = 8;
+	const shown = names.slice(0, limit).map((name) => {
+		if (name !== "mason") return name;
+		const capabilities = [];
+		if (seen.has("mcp__mason__set_routine")) capabilities.push("routines");
+		if (seen.has("mcp__mason__test_event_filter")) capabilities.push("event filter");
+		return `mason (${capabilities.join(", ")})`;
+	});
+	return defineExtension({
+		name: "mcp",
+		tools,
+		sections: [
+			section("tools", () =>
+				names.length
+					? `Connected MCP servers (tool_search): ${shown.join(", ")}${names.length > limit ? ` and ${names.length - limit} more` : ""}.`
+					: undefined,
+			),
+		],
 	});
 }

@@ -1,14 +1,13 @@
-import { readFileSync } from "node:fs";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { EVENT_FILTER_PROMPT, eventFile, WRITE_MAX_BYTES } from "./agent-files.ts";
 import { type Receipt, sourceName, validateEvent } from "./events.ts";
-import type { Home } from "./home.ts";
+import { type DeviceMemory, EVENT_FILTER_PROMPT, RULES_MAX_BYTES } from "./memory.ts";
 import type { ModelSettings } from "./models.ts";
 
 export type EventFilterOptions = Pick<ModelSettings, "provider" | "model">;
 export type EventFilter = Awaited<ReturnType<typeof openEventFilter>>;
 
-export async function openEventFilter(home: Home, models: ModelRuntime, options: EventFilterOptions) {
+export async function openEventFilter(memory: DeviceMemory, models: ModelRuntime, options: EventFilterOptions) {
 	if (
 		!options ||
 		typeof options !== "object" ||
@@ -22,18 +21,11 @@ export async function openEventFilter(home: Home, models: ModelRuntime, options:
 	if (!model || !model.input.includes("text"))
 		throw new Error(`Unknown text classifier: ${options.provider}/${options.model}`);
 	function rules(text: string) {
-		if (!text.trim() || Buffer.byteLength(text) > WRITE_MAX_BYTES) {
-			throw new Error(`${EVENT_FILTER_PROMPT} must contain non-blank rules (up to ${WRITE_MAX_BYTES} bytes)`);
+		if (!text.trim() || Buffer.byteLength(text) > RULES_MAX_BYTES) {
+			throw new Error(`${EVENT_FILTER_PROMPT} must contain non-blank rules (up to ${RULES_MAX_BYTES} bytes)`);
 		}
 		return text.trim();
 	}
-	function readPrompt() {
-		const { real, info } = eventFile(home, EVENT_FILTER_PROMPT);
-		if (!info || info.size > WRITE_MAX_BYTES)
-			throw new Error(`${real} must exist and be at most ${WRITE_MAX_BYTES} bytes`);
-		return rules(readFileSync(real, "utf8"));
-	}
-	readPrompt();
 	if (!(await models.checkAuth(model.provider)))
 		throw new Error(`No credentials configured for classifier provider ${model.provider}`);
 
@@ -77,7 +69,7 @@ export async function openEventFilter(home: Home, models: ModelRuntime, options:
 
 	return {
 		async live(event: Receipt, signal: AbortSignal) {
-			return classify(event, readPrompt(), signal);
+			return classify(event, rules(await memory.rules(withAbortSignal(signal, BACKGROUND_CONTEXT))), signal);
 		},
 		async test(args: unknown, signal?: AbortSignal) {
 			const { event, prompt } = (args ?? {}) as { event?: Receipt; prompt?: string };

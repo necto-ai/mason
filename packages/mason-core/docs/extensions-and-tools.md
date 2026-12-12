@@ -1,7 +1,7 @@
 # Extensions and tools
 
 Mason accepts Pi-durable extensions at startup through `createAgent({ extensions })`. An extension can contribute tools
-and other Pi agent behavior. Mason also installs its built-in coding, memory, tool-search, and Code Mode extensions. Custom
+and other Pi agent behavior. Custom
 extensions run in-process with the application's operating-system permissions; load only code you trust.
 
 A tool supplies a name, description, parameter schema, and an `execute` function. The model sees the description
@@ -18,10 +18,7 @@ const greet = defineTool({
   parameters: obj({ name: str() }),
   execute: async ({ name }) => ({ output: [{ type: "text", text: `Hello, ${name}!` }] }),
 });
-const extension = {
-  ...defineExtension({ name: "greeter", tools: [greet] }),
-  visibleTools: ["greet"],
-};
+const extension = defineExtension({ name: "greeter", tools: [greet] });
 ```
 
 Extensions are supplied to Mason at startup through `createAgent({ extensions: [extension] })`. See the
@@ -53,13 +50,41 @@ To opt in for the repository TUI, run `npm run tui --prefix packages/mason-core 
 
 ## Tool discovery
 
-Initially the model sees `tool_search` and `codemode`. Deferred tools can be found and loaded with `tool_search`,
-or found and called inside `codemode` scripts with `searchTools()` and `tools.<name>(args)` without loading them
-into the model's tool list.
+[The initial three tools](configuration.md#tools) are fixed. Extension and MCP tools are deferred. Pi respects
+`callers: ["tools"]`: those tools are not model-discoverable.
 
-Set `visibleTools` to the names of tools in your extension that should be visible from the first request, as in
-the `greet` example above. Omit it to use the [initial tool budget](configuration.md#tools). It does not override
-`deferred: true` or `callers: ["tools"]`.
+Pass already connected Pi `McpClient` instances as `createAgent({ mcp: { calendar: client } })`. The caller
+owns connection, authentication and shutdown. Mason lists tools once on open and exposes them as
+`mcp__calendar__<tool>` via native `tool_search`. Only the first eight server names and an overflow count appear
+in the tools section. Reopen to refresh the catalog. `mason` is reserved for self-management.
+
+### Device routines
+
+Set `routines: true` only on a trusted device. This enables scheduled execution of **agent-editable code** with
+the device account's permissions. Do not run these scripts as host extensions. The agent uses Bash for files and
+searches the `mason` MCP for `set_routine` and `list_routines`. The [offline example](../../../examples/routines/main.mts)
+installs a [plain skill](../../../examples/routines/skills/watch/SKILL.md) and runs one watcher:
+
+```sh
+node examples/routines/main.mts
+```
+
+A routine is `agent/routines/<name>.sh` (regular file, up to 32 KiB). `set_routine({name, everySeconds})`
+starts or replaces a schedule; zero stops future runs without deleting the file. The first run is due immediately,
+then intervals count from completion. Schedules live in Pi state (persistent with SQLite). Up to 32 watchers run
+one at a time while the agent is open, with a 30-second timeout. A missed interval runs once on reopen. A failed
+script waits at least a minute. Scripts must tolerate retries; they can be interrupted before their next due time
+is committed.
+
+Bash starts in the workspace with the due time in `$1` (Unix ms). Print nothing for no change, or one JSON
+`{id, kind, summary}` event. Mason prefixes IDs with the routine name and uses the same journal, deduplication,
+classifier and wake path as any other event source. Use a stable ID for the same observation. No model is called
+for an empty check.
+
+`agent.mcp` is available in-process when routines or the filter are enabled. It exposes only enabled management
+tools. To serve those tools to a trusted MCP client, call `await serveMason(agent.mcp, transport)` with a
+caller-owned Pi `McpTransport` and close the transport before closing Mason. No listener is opened by default.
+The embedding application must authenticate and authorize peers: a peer that can schedule scripts is privileged.
 
 ## Service events
 
@@ -75,16 +100,17 @@ from chat through `agent.eventJournal`.
 
 Set `eventFilter: { provider: "typesafe", model: "jev-latest" }` in `createAgent` and put non-blank routing rules in
 `agent/event-filter.txt` (up to 32 KiB). Select a text classifier from Pi's catalog and configure its credentials through
-Pi, separately from the chat model. Mason checks the selection and prompt at startup. With no filter, or if it fails,
-times out, or yields no usable decision, Mason delivers the event and journals `bypassed`.
+Pi, separately from the chat model. Mason checks the model and credentials at startup and reads the device rules for each
+event. Without a filter, with missing or invalid rules, or if classification fails, times out or returns no usable
+decision, Mason delivers the event and journals `bypassed`.
 
 A `wake` joins the conversation. A `log` instead goes into the local receipt day's `agent/log/YYYY-MM-DD.events.json`,
 an array of event receipts beside the unchanged Markdown log. The internal journal remains the source for replay.
 A projection error stops delivery until reopen rather than dropping a receipt.
 
-With the filter active, memory revision can read these files and edit the prompt. It invents a few temporary `log`
-and `wake` examples and tries its rules in Code Mode using the live classifier. A test doesn't route events or save
-anything. Only an explicit edit changes the rules, and the next event reads the updated file.
+Both normal turns and dreams can use `mcp__mason__test_event_filter` with `{prompt, event: {id, kind,
+summary, source, at}}` (`at` in Unix ms). It uses the same Pi `models.classify` call as live routing but does not
+route, journal or save anything. Only an edit to `event-filter.txt` changes live decisions.
 
 The [service event example](../../../examples/events/main.mts) uses faux chat and a Pi classifier. From a
 [prepared checkout](getting-started.md), set `MASON_HOME` to a demo home with classifier credentials (the default is

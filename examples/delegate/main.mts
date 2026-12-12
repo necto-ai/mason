@@ -11,7 +11,7 @@ const { agent } = await createAgent({
 	faux: [
 		{ call: "tool_search", arguments: { query: "delegate" } },
 		{ call: "delegate", arguments: { task: "Write a greeting in hello.txt" } },
-		{ call: "write", arguments: { path: "hello.txt", content: "Hello from a child!" } },
+		{ call: "bash", arguments: { command: "echo 'Hello from a child!' > hello.txt && echo hello.txt" } },
 		"Wrote hello.txt.",
 		"The delegated task is done.",
 	],

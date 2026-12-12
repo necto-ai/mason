@@ -29,7 +29,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$fixture/device" "$fixture/workspace"
+mkdir -p "$fixture/device" "$fixture/workspace/agent" "$fixture/host/agent"
 ssh-keygen -q -t ed25519 -N '' -f "$fixture/host_key"
 ssh-keygen -q -t ed25519 -N '' -f "$fixture/client"
 cp "$fixture/client.pub" "$fixture/device/authorized_keys"
@@ -42,6 +42,7 @@ container=$(podman run --detach --name "$name" \
 	--publish 127.0.0.1::2222 \
 	--volume "$fixture/device:/fixture:ro" \
 	--volume "$fixture/workspace:/workspace" \
+	--volume "$fixture/host/agent:/workspace/agent" \
 	"$image") || die "Could not start the device container."
 [[ -n "$container" ]] || die "Podman started no container for the device."
 port=$(podman port "$name" 2222)

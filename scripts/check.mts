@@ -4,20 +4,16 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { AssistantEntry, createAgent, ToolResultEntry } from "../packages/mason-core/index.ts";
 
-const readProfile = `
-if (!(await searchTools("memory_read")).some((tool) => tool.name === "memory_read")) {
-	throw new Error("memory_read was not discoverable");
-}
-return await tools.memory_read({ path: "profile.md" });`;
+const readProfile = { call: "bash", arguments: { command: "cat ../profile.md" } };
 
 const home = await mkdtemp(join(tmpdir(), "mason-check-"));
 const { agent } = await createAgent({
 	home,
 	faux: [
-		...Array.from({ length: 5 }, () => ({ call: "codemode", arguments: { code: readProfile } })),
+		...Array.from({ length: 5 }, () => readProfile),
 		"I read the profile.",
-		{ call: "memory_read", arguments: { path: "profile.md" } },
-		{ call: "memory_write", arguments: { path: "profile.md", content: "They build boats with oak keels.\n" } },
+		readProfile,
+		{ call: "bash", arguments: { command: "echo 'They build boats with oak keels.' > ../profile.md" } },
 		"I updated the profile.",
 		"The person builds boats.",
 	],
@@ -25,8 +21,8 @@ const { agent } = await createAgent({
 });
 try {
 	const initial = await agent.conversation.agent(context);
-	if (initial.tools.map((tool) => tool.name).join(",") !== "tool_search,codemode") {
-		throw new Error("expected only tool_search and codemode to be offered initially");
+	if (initial.tools.map((tool) => tool.name).join(",") !== "bash,read_image,tool_search") {
+		throw new Error("expected only bash, read_image and tool_search to be offered initially");
 	}
 	await writeFile(join(home, "agent", "profile.md"), "They are a boat builder.\n");
 	const submission = await agent.submit("hello, who are you?", "followUp");
@@ -40,10 +36,7 @@ try {
 	if (
 		!entries.some((entry) => ToolResultEntry.is(entry) && JSON.stringify(entry).includes("They are a boat builder."))
 	) {
-		throw new Error("memory_read did not run");
-	}
-	if ((await agent.conversation.agent(context)).tools.some((tool) => tool.name === "memory_read")) {
-		throw new Error("a Code Mode call must not add memory_read to the model's tools");
+		throw new Error("profile not read");
 	}
 	await agent.conversation.submit(
 		{
@@ -52,21 +45,21 @@ try {
 		},
 		context,
 	);
-	await agent.revise(context);
+	await agent.dream(context);
 	await agent.conversation.waitForIdle(context);
 	await agent.compact(context);
 	await agent.conversation.waitForIdle(context);
 	const compacted = await agent.entries();
-	const revision = compacted.find((entry) => entry.kind === "mason.revision");
+	const dream = compacted.find((entry) => entry.kind === "mason.dream");
 	if (
-		revision === undefined ||
-		!JSON.stringify(revision.data).includes('"outcome":"revised"') ||
-		!compacted.some((entry) => entry.kind === "pi.compaction" && entry.id > revision.id) ||
+		dream === undefined ||
+		!JSON.stringify(dream.data).includes('"outcome":"dreamed"') ||
+		!compacted.some((entry) => entry.kind === "pi.compaction" && entry.id > dream.id) ||
 		!(await readFile(join(home, "agent", "profile.md"), "utf8")).includes("oak keels")
 	) {
-		throw new Error("revision or compaction did not complete");
+		throw new Error("dream or compaction did not complete");
 	}
-	console.log("revision: wrote profile.md; compaction: summarized the transcript");
+	console.log("dream: wrote profile.md; compaction: summarized the transcript");
 } finally {
 	await agent.close();
 	await rm(home, { recursive: true, force: true });

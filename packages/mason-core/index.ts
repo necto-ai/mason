@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import {
 	type Conversation,
 	type ConversationId,
 	type ConversationView,
 	configure,
 	createRegistry,
-	defineExtension,
 	type EntryRecord,
 	Harness,
 	type InboxState,
@@ -20,14 +18,10 @@ import {
 	type UsageState,
 	type WatchHandle,
 } from "@earendil-works/pi-durable";
-import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
-import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { memoryTools } from "./src/agent-files.ts";
-import { delegation } from "./src/delegate.ts";
+import { delegate } from "./src/delegate.ts";
 import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device.ts";
+import { createDreaming, dreamTurnLimit } from "./src/dreaming.ts";
 import { type EventFilterOptions, openEventFilter } from "./src/event-filter.ts";
 import { type MasonExtension, sourceName, startEvents } from "./src/events.ts";
 import { type FileOptions, fileLimits, fileStore } from "./src/file-store.ts";
@@ -39,6 +33,7 @@ import {
 	maintenanceLimits,
 	maintenancePolicy,
 } from "./src/maintenance.ts";
+import { deviceMemory } from "./src/memory.ts";
 import {
 	connectModels,
 	ensureCatalog,
@@ -49,9 +44,9 @@ import {
 	openModelRuntime,
 } from "./src/models.ts";
 import { DEFAULT_SOUL, promptExtension } from "./src/prompt.ts";
-import { revision } from "./src/revision.ts";
+import { management } from "./src/routines.ts";
 import { extensionFiles } from "./src/settings.ts";
-import { declaredToolLimit, declareTools, type ToolsOptions } from "./src/tools.ts";
+import { deviceTools, type McpTools, mcpExtension } from "./src/tools.ts";
 
 export type { Context } from "@earendil-works/chord/context";
 export type {
@@ -73,6 +68,7 @@ export type { EventFilterOptions } from "./src/event-filter.ts";
 export type { MasonExtension, ServiceEvent } from "./src/events.ts";
 export type { FileInfo, FileLink, FileOptions, FileReference, FileUpload, StoredFile } from "./src/file-store.ts";
 export { FileTransferError } from "./src/file-store.ts";
+export { serveMason } from "./src/mcp.ts";
 export type { FauxStep, ModelSettings } from "./src/models.ts";
 export { loadHomeConfig } from "./src/settings.ts";
 
@@ -80,19 +76,22 @@ export interface AgentOptions {
 	readonly home?: string;
 	readonly name?: string;
 	readonly model?: Partial<ModelSettings>;
-	readonly tools?: ToolsOptions;
 	readonly soul?: string;
 	readonly faux?: boolean | readonly FauxStep[];
-	/** Disable automatic revision without disabling compaction. */
-	readonly revise?: boolean;
-	/** Maximum model turns per revision. Defaults to 20. */
-	readonly revisionMaxTurns?: number;
+	/** Set false to disable automatic dreaming without disabling compaction. */
+	readonly dreaming?: boolean;
+	/** Maximum model turns per dream. Defaults to 20. */
+	readonly dreamMaxTurns?: number;
 	readonly maintenance?: MaintenanceOptions;
 	readonly files?: FileOptions;
 	readonly ssh?: SshDeviceOptions;
 	readonly storage?: "sqlite" | "memory";
 	readonly extensions?: readonly MasonExtension[];
 	readonly eventFilter?: EventFilterOptions;
+	/** Connected clients, owned by the caller. */
+	readonly mcp?: Readonly<Record<string, McpTools>>;
+	/** Allow the agent to schedule scripts on its execution device. Off by default. */
+	readonly routines?: boolean;
 }
 
 export type AgentView = ConversationView & {
@@ -107,27 +106,27 @@ export interface Agent {
 	readonly id: ConversationId;
 	readonly conversation: Conversation;
 	readonly harness: Harness;
+	readonly mcp?: McpTools;
 	readonly eventJournal?: Pick<Conversation, "entries">;
 	readonly files: Pick<ReturnType<typeof fileStore>, "put" | "get" | "link" | "resolve">;
 	/** Admit input without waiting: steer at the next tool or final boundary, or follow up after the run. */
 	submit(text: string, mode: "followUp" | "steer", context?: Context): Promise<Submission>;
 	entries(limit?: number, context?: Context): Promise<readonly EntryRecord[]>;
 	compact(context?: Context): Promise<TaskId>;
-	revise(context?: Context): Promise<TaskId>;
+	dream(context?: Context): Promise<TaskId>;
 	watch(context?: Context): Promise<WatchHandle<AgentView>>;
 	close(context?: Context): Promise<void>;
 }
 
 export async function createAgent(options: AgentOptions = {}): Promise<{ agent: Agent; settings: ModelSettings }> {
 	const settings = modelSettings(options.model);
-	const toolLimit = declaredToolLimit(options.tools);
 	const limits = maintenanceLimits(options.maintenance);
+	const maxTurns = dreamTurnLimit(options.dreamMaxTurns);
 	const transferLimits = fileLimits(options.files);
-	const revisionMaxTurns = options.revisionMaxTurns === undefined ? 20 : options.revisionMaxTurns;
-	if (!Number.isSafeInteger(revisionMaxTurns) || revisionMaxTurns < 1)
-		throw new RangeError("revisionMaxTurns must be a positive integer");
 	const paths = homePaths(options.home ?? defaultHome(options.name));
-	await ensureHome(paths, options.soul ?? DEFAULT_SOUL);
+	const device = options.ssh === undefined ? localDevice(paths.workspaceDir) : sshDevice(options.ssh);
+	const memory = deviceMemory(device.env, options.ssh ? "agent" : "..");
+	await ensureHome(paths, options.soul ?? DEFAULT_SOUL, options.ssh === undefined);
 	await ensureCatalog(paths);
 
 	const live = options.faux === undefined || options.faux === false ? await connectModels(settings, paths) : undefined;
@@ -135,8 +134,11 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const filter =
 		options.eventFilter === undefined
 			? undefined
-			: await openEventFilter(paths, live?.models ?? (await openModelRuntime(paths)), options.eventFilter);
+			: await openEventFilter(memory, live?.models ?? (await openModelRuntime(paths)), options.eventFilter);
 	const sources = options.extensions?.flatMap((extension) => extension.services ?? []) ?? [];
+	const manager = management(() => root, memory, options.routines === true, filter);
+	if (manager?.source) sources.push(manager.source);
+	if (options.mcp && Object.hasOwn(options.mcp, "mason")) throw new Error("MCP name mason is reserved");
 	if (
 		sources.some(({ name }) => !sourceName.test(name)) ||
 		new Set(sources.map(({ name }) => name)).size !== sources.length
@@ -147,28 +149,22 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		throw new RangeError("The configured model must declare a positive context window");
 	const { softTokens, compaction } = maintenancePolicy(limits, model.contextWindow);
 	const registry = createRegistry();
-	const reviser = revision(paths, registry, revisionMaxTurns, filter);
-	const device = options.ssh === undefined ? localDevice(paths.workspaceDir) : sshDevice(options.ssh);
+	const runtime = () => ({ root, harness });
+	const dreams = createDreaming({ memory, maxTurns, runtime });
+	const mcp = await mcpExtension({ ...options.mcp, ...(manager && { mason: manager.mcp }) });
 	const files = fileStore(join(paths.dataDir, "files.sqlite"), transferLimits, options.storage === "memory");
 	const transfer = fileTransfer(files, transferLimits, device.env, (id) => id === root.id);
-	const sandbox = new CodemodeSandbox();
-	const delegate = delegation(sandbox);
 	const extensions = [
 		transfer.extension,
-		...declareTools(
-			[
-				createToolSearchExtension(),
-				createCodemodeExtension({ sandbox, models: false }),
-				CodingTools,
-				defineExtension({ name: "memory", tools: memoryTools({ home: paths, write: false }) }),
-				...(options.extensions ?? []),
-				delegate.extension,
-			],
-			toolLimit,
-		),
-		promptExtension(paths),
-		reviser.extension,
-		automaticMaintenance(() => ({ root, harness }), options.revise === false ? undefined : reviser.task, softTokens),
+		deviceTools,
+		mcp,
+		...[...(options.extensions ?? []), delegate].map((extension) => ({
+			...extension,
+			tools: extension.tools?.map((tool) => ({ ...tool, deferred: true as const })),
+		})),
+		dreams.extension,
+		promptExtension(paths, memory, runtime),
+		automaticMaintenance(runtime, options.dreaming === false ? undefined : dreams.task, softTokens),
 	];
 	const disk = new Map<string, string>();
 	for (const extension of options.extensions ?? []) {
@@ -179,10 +175,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		for (const extension of extensions) {
 			const file = disk.get(extension.name);
 			try {
-				if (
-					extension.name === delegate.childTools.name ||
-					(file !== undefined && registry.snapshot().extension(extension.name) !== undefined)
-				)
+				if (file !== undefined && registry.snapshot().extension(extension.name) !== undefined)
 					throw new Error(`Duplicate extension "${extension.name}"`);
 				registry.install(extension);
 			} catch (cause) {
@@ -190,11 +183,9 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 				throw new Error(`${file}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
 			}
 		}
-		registry.install(delegate.childTools);
 	} catch (error) {
 		files.close();
 		device.close();
-		await sandbox.close();
 		throw error;
 	}
 	const storage =
@@ -207,8 +198,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		{
 			models,
 			registry,
-			env: async ({ cwd }) =>
-				options.ssh === undefined && cwd === paths.agentDir ? new NodeExecutionEnv({ cwd }) : device.env,
+			env: async () => device.env,
 			settings: { extensions, compaction },
 			onReport: (report) => {
 				const message = report.error instanceof Error ? report.error.message : String(report.error);
@@ -237,12 +227,13 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		end() {},
 	});
 	harness.resume();
-	const services = sources.length ? await startEvents(harness, root, sources, paths, filter) : undefined;
+	const services = sources.length ? await startEvents(harness, root, sources, memory, filter) : undefined;
 	const agent: Agent = {
 		id: root.id,
 		conversation: root,
 		harness,
 		eventJournal: services?.journal,
+		mcp: manager?.mcp,
 		files: { put: files.put, get: files.get, link: files.link, resolve: files.resolve },
 		async submit(text, mode, context = BACKGROUND_CONTEXT) {
 			if (mode !== "followUp" && mode !== "steer") throw new TypeError("Expected submission mode followUp or steer");
@@ -257,11 +248,8 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		compact(context = BACKGROUND_CONTEXT) {
 			return root.compact(undefined, context);
 		},
-		revise(context = BACKGROUND_CONTEXT) {
-			return root.commit(
-				(tx) => tx.createTask(reviser.task, null, { ownership: { kind: "conversation" } }),
-				context,
-			);
+		dream(context = BACKGROUND_CONTEXT) {
+			return dreams.request(context);
 		},
 		async watch(context = BACKGROUND_CONTEXT) {
 			return transfer.watch(await root.watch(context));
@@ -273,7 +261,6 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			} finally {
 				files.close();
 				device.close();
-				await sandbox.close();
 			}
 		},
 	};
