@@ -59,15 +59,18 @@ export async function mcpExtension(servers: Readonly<Record<string, McpTools>>) 
 		if (seen.has("mcp__mason__test_event_filter")) capabilities.push("event filter");
 		return `mason (${capabilities.join(", ")})`;
 	});
+	const serversLine = names.length
+		? `Connected MCP servers: ${shown.join(", ")}${names.length > limit ? ` and ${names.length - limit} more` : ""}.`
+		: "";
 	return defineExtension({
 		name: "mcp",
 		tools,
 		sections: [
-			section("tools", () =>
-				names.length
-					? `Connected MCP servers (tool_search): ${shown.join(", ")}${names.length > limit ? ` and ${names.length - limit} more` : ""}.`
-					: undefined,
-			),
+			section("tools", ({ agent }) => {
+				const count = agent.deferred.length;
+				const hint = count ? `Use tool_search to discover ${count} deferred tool${count === 1 ? "" : "s"}.` : "";
+				return [hint, serversLine].filter(Boolean).join(" ") || undefined;
+			}),
 		],
 	});
 }
