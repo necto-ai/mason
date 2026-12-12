@@ -28,9 +28,8 @@ const status = new Text("", 1, 0);
 const submissionError = new Text("", 1, 0);
 tui.addChild(new Text(`mason · ${model} · thinking ${settings.thinking} · ctrl+c to quit`, 1, 0));
 tui.addChild(transcript);
-tui.addChild(status);
-tui.addChild(submissionError);
-tui.addChild(editor);
+const helpers = (await import("../delegate/panel.mts")).helperPanel(tui, agent);
+for (const item of [status, submissionError, editor]) tui.addChild(item);
 tui.setFocus(editor);
 
 function plain(message: Message | undefined): string {
@@ -52,6 +51,7 @@ function show(entry: Mason.EntryRecord): void {
 const watch = await agent.watch();
 let shown: readonly Mason.EntryRecord[] | undefined;
 function render(view: typeof watch.value): void {
+	helpers(view);
 	if (shown !== view.entries) {
 		shown = view.entries;
 		transcript.clear();
