@@ -6,8 +6,11 @@ import { createAgent } from "../index.ts";
 const [home, task] = process.argv.slice(2) as [string, string];
 const { agent } = await createAgent({
 	home,
-	tools: { maxDeclared: 20 },
-	faux: [{ call: "delegate", arguments: { task } }, "original child report"],
+	faux: [
+		{ call: "tool_search", arguments: { query: "delegate" } },
+		{ call: "delegate", arguments: { task } },
+		"original child report",
+	],
 	extensions: [
 		defineExtension({
 			name: "stop-before-delegate-report",

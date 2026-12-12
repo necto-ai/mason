@@ -78,12 +78,7 @@ test("delegate waits for a bounded report from an inspectable child with only st
 		faux: [
 			call("tool_search", { query: "delegate" }),
 			delegate,
-			call("codemode", {
-				code: `
-				if (typeof models !== "undefined") throw new Error("unexpected model API");
-				if (Object.keys(tools).sort().join() !== "bash,edit,read,write") throw new Error("unexpected tools");
-				return await tools.read({ path: "fixture.txt" });`,
-			}),
+			call("bash", { command: "cat fixture.txt" }),
 			delegate,
 			answer,
 			"parent final",
@@ -110,14 +105,14 @@ test("delegate waits for a bounded report from an inspectable child with only st
 		assert.equal(refused?.model?.[0]?.role, "toolResult");
 		assert.equal(refused.model[0].isError, true);
 		const config = await child.child.agent(context());
-		assert.deepEqual(config.tools.map((tool) => tool.name).sort(), ["bash", "codemode", "edit", "read", "write"]);
+		assert.deepEqual(config.tools.map((tool) => tool.name).sort(), ["bash", "read_image", "tool_search"]);
 		assert.deepEqual(
 			config.sections.map((s) => s.key),
 			["instructions"],
 		);
 		assert.equal(config.cwd, workspace(home));
 		assert.deepEqual(config.model, (await agent.conversation.agent(context())).model);
-		assert.doesNotMatch(JSON.stringify(child.entries), /PARENT ONLY|memory_write|tool_search/);
+		assert.doesNotMatch(JSON.stringify(child.entries), /PARENT ONLY|memory_write|codemode/);
 		assert.equal((await agent.harness.commit((tx) => tx.scanConversations({}, 10), context())).items.length, 2);
 	} finally {
 		await agent.close();
@@ -129,8 +124,12 @@ test("the default turn limit becomes a child report, not a parent failure", asyn
 	const { agent } = await createAgent({
 		home,
 		storage: "memory",
-		tools: { maxDeclared: 20 },
-		faux: [delegate, ...Array.from({ length: 20 }, () => call("not_a_tool", {})), "parent continued"],
+		faux: [
+			call("tool_search", { query: "delegate" }),
+			delegate,
+			...Array.from({ length: 20 }, () => call("not_a_tool", {})),
+			"parent continued",
+		],
 	});
 	try {
 		assert.equal((await (await agent.submit("Hand off", "followUp")).wait(context())).status, "done");
@@ -149,8 +148,7 @@ test("a child without text returns a report and the parent continues", async (t)
 	const { agent } = await createAgent({
 		home,
 		storage: "memory",
-		tools: { maxDeclared: 20 },
-		faux: [delegate, "", "parent continued"],
+		faux: [call("tool_search", { query: "delegate" }), delegate, "", "parent continued"],
 	});
 	try {
 		assert.equal((await (await agent.submit("Hand off", "followUp")).wait(context())).status, "done");
@@ -165,6 +163,7 @@ test("a failed child model is reported without forwarding its diagnostic to the 
 	const home = await fixture(t);
 	const provider = fauxProvider();
 	provider.setResponses([
+		fauxAssistantMessage(fauxToolCall("tool_search", { query: "delegate" }), { stopReason: "toolUse" }),
 		fauxAssistantMessage(fauxToolCall("delegate", { task }), { stopReason: "toolUse" }),
 		fauxAssistantMessage("", { stopReason: "error", errorMessage: "private provider diagnostic" }),
 		fauxAssistantMessage("parent continued"),
@@ -172,7 +171,6 @@ test("a failed child model is reported without forwarding its diagnostic to the 
 	const { agent } = await createAgent({
 		home,
 		storage: "memory",
-		tools: { maxDeclared: 20 },
 		faux: true,
 		extensions: [
 			defineExtension({
@@ -206,8 +204,11 @@ test("parent abort waits for the running child to settle", async (t) => {
 	const { agent } = await createAgent({
 		home,
 		storage: "memory",
-		tools: { maxDeclared: 20 },
-		faux: [delegate, call("bash", { command: "printf ready > child-ready; exec sleep 60" })],
+		faux: [
+			call("tool_search", { query: "delegate" }),
+			delegate,
+			call("bash", { command: "printf ready > child-ready; exec sleep 60" }),
+		],
 	});
 	try {
 		const ctx = context();
@@ -254,7 +255,7 @@ test("a crash after the child answered reuses its exact ID, input, and answer", 
 			await stopped;
 		}
 	}
-	const { agent } = await createAgent({ home, tools: { maxDeclared: 20 }, faux: ["parent resumed"] });
+	const { agent } = await createAgent({ home, faux: ["parent resumed"] });
 	try {
 		await agent.conversation.waitForIdle(context());
 		const child = await report(agent);

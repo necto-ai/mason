@@ -202,23 +202,23 @@ test("a failed projection leaves the log decision pending and replay recognizes 
 });
 
 const call = (name: string, args: Record<string, string>): FauxStep => ({ call: name, arguments: args });
-const read = (path: string) => call("memory_read", { path });
-const evidence = [...Array.from({ length: 5 }, () => read("profile.md")), "Done collecting evidence"];
-async function revise(agent: Agent) {
-	const submission = await agent.submit("Gather evidence for revision", "followUp", context);
+const read = (path: string) => call("bash", { command: `cat ../${path}` });
+const evidence = [...Array.from({ length: 5 }, () => read("event-filter.txt")), "Done collecting evidence"];
+async function dream(agent: Agent) {
+	const submission = await agent.submit("Gather evidence for dream", "followUp", context);
 	assert.equal((await submission.wait(context)).status, "done");
-	const id = await agent.revise(context);
+	const id = await agent.dream(context);
 	await agent.conversation.waitForIdle(context);
 	const [child] = await agent.conversation.commit(
 		async (tx) => (await tx.scanConversations({ ownerTaskId: id }, 1)).items,
 		context,
 	);
-	assert.ok(child, "revision ran");
+	assert.ok(child, "dream ran");
 	return (await agent.conversation.commit((tx) => tx.scanEntries({ conversationId: child.id }, 50), context)).items;
 }
 
 test(
-	"revision tries a candidate in Code Mode and only an explicit save changes live routing",
+	"dream tries a candidate with the same MCP and Bash as a normal turn and only an explicit save changes live routing",
 	{ timeout: 12000 },
 	async (t) => {
 		const candidate = "Wake for this calendar feed.";
@@ -228,21 +228,18 @@ test(
 			return request.questions.route.instructions.endsWith(candidate) ? "wake" : "log";
 		});
 		const advance = Promise.withResolvers<void>();
-		const code = `const list = await tools.memory_list({ path: "log" });
-const file = list.match(/\\d{4}-\\d{2}-\\d{2}\\.events\\.json/)[0];
-const [event] = JSON.parse(await tools.memory_read({ path: "log/" + file }));
-return { verdict: await testEventFilter({ prompt: ${JSON.stringify(candidate)}, event }), modelsAvailable: typeof models !== "undefined" };`;
+		const trialEvent = { ...event("first"), source: "calendar", at: Date.now() };
 		const { agent } = await createAgent({
 			home,
 			eventFilter: classifier,
-			tools: { maxDeclared: 12 },
 			faux: [
 				...evidence,
-				call("codemode", { code }),
+				call("tool_search", { query: "test_event_filter" }),
+				{ call: "mcp__mason__test_event_filter", arguments: { prompt: candidate, event: trialEvent } },
 				"Candidate tried but not saved",
 				...evidence,
 				read("event-filter.txt"),
-				call("memory_write", { path: "event-filter.txt", content: candidate }),
+				call("bash", { command: `printf %s '${candidate}' > ../event-filter.txt` }),
 				"Saved",
 				"Woken",
 			],
@@ -266,13 +263,16 @@ return { verdict: await testEventFilter({ prompt: ${JSON.stringify(candidate)}, 
 			const journalBefore = await settled(agent, 1, 0);
 			const first = seen[0]!;
 			const path = logPath(home, first.state.at);
-			const child = await revise(agent);
-			assert.match(JSON.stringify(child.filter(SystemEntry.is)), /temporary examples.*replay likely mistakes/);
-			const result = child.filter(ToolResultEntry.is)[0]?.model?.[0];
+			const child = await dream(agent);
+			assert.match(JSON.stringify(child.filter(SystemEntry.is)), /Connected MCP servers.*mason/);
+			const result = child
+				.filter(ToolResultEntry.is)
+				.map((e) => e.model?.[0])
+				.find((m) => m?.role === "toolResult" && m.toolName === "mcp__mason__test_event_filter");
 			assert.ok(result?.role === "toolResult" && !result.isError);
 			const output = result.content.at(-1);
 			assert.ok(output?.type === "text");
-			assert.deepEqual(JSON.parse(output.text), { verdict: "wake", modelsAvailable: false });
+			assert.equal(output.text, "wake");
 			assert.equal(seen.length, 2);
 			const trial = seen[1]!;
 			assert.equal(
@@ -282,6 +282,7 @@ return { verdict: await testEventFilter({ prompt: ${JSON.stringify(candidate)}, 
 			assert.deepEqual(
 				{
 					...trial,
+					state: { ...trial.state, at: first.state.at },
 					questions: { route: { ...trial.questions.route, instructions: first.questions.route.instructions } },
 				},
 				first,
@@ -291,8 +292,8 @@ return { verdict: await testEventFilter({ prompt: ${JSON.stringify(candidate)}, 
 			assert.deepEqual(await inputs(agent), []);
 			assert.deepEqual(JSON.parse(await readFile(path, "utf8")), [first.state]);
 
-			const edited = await revise(agent);
-			assert.match(JSON.stringify(edited.filter(ToolResultEntry.is)), /wrote event-filter.txt/);
+			const edited = await dream(agent);
+			assert.equal(edited.filter(ToolResultEntry.is).length, 2);
 			assert.equal(await readFile(file, "utf8"), candidate);
 			advance.resolve();
 			await settled(agent, 2, 1);
@@ -306,38 +307,20 @@ return { verdict: await testEventFilter({ prompt: ${JSON.stringify(candidate)}, 
 	},
 );
 
-test("inactive revision has no filter instructions, Code Mode, or access to old filter files", async (t) => {
-	const { home, file } = await fixture(t, () => assert.fail("inactive filter called the classifier"));
-	const dayPath = logPath(home, Date.now());
-	await writeFile(dayPath, '[{"summary":"private log record"}]');
-	const { agent } = await createAgent({
-		home,
-		tools: { maxDeclared: 12 },
-		faux: [
-			...evidence,
-			read("event-filter.txt"),
-			read(dayPath),
-			call("memory_grep", { pattern: "private log record" }),
-			call("memory_write", { path: "event-filter.txt", content: "changed" }),
-			call("codemode", { code: "return 'unexpected'" }),
-			"Done",
-		],
-	});
+test("inactive filter exposes no classifier tool, but does not hide device files", async (t) => {
+	const { home } = await fixture(t, () => assert.fail("inactive filter called the classifier"));
+	const { agent } = await createAgent({ home, faux: [...evidence, read("event-filter.txt"), "Done"] });
 	try {
-		const child = await revise(agent);
-		assert.doesNotMatch(JSON.stringify(child.filter(SystemEntry.is)), /event-filter|testEventFilter/);
-		const results = child.filter(ToolResultEntry.is);
-		assert.equal(results.length, 5);
-		assert.doesNotMatch(JSON.stringify(results), /Wake for appointments|private log record|unexpected/);
-		const codemode = results.find((e) => e.model?.[0]?.role === "toolResult" && e.model[0].toolName === "codemode");
-		assert.ok(codemode?.data?.diagnostics.some((d) => d.code === "tool_unavailable"));
-		assert.equal(await readFile(file, "utf8"), prompt);
+		const child = await dream(agent);
+		assert.equal(agent.mcp, undefined);
+		assert.doesNotMatch(JSON.stringify(child.filter(SystemEntry.is)), /mcp__mason|codemode/);
+		assert.match(JSON.stringify(child.filter(ToolResultEntry.is)), /Wake for appointments/);
 	} finally {
 		await agent.close();
 	}
 });
 
-test("invalid classifier or prompt is rejected at startup", async (t) => {
+test("invalid classifier is rejected at startup; unavailable device rules fail open", async (t) => {
 	const { home, file } = await fixture(t, () => assert.fail("startup made a classifier request"));
 	await assert.rejects(
 		createAgent({ home, faux: true, eventFilter: { provider: "", model: "jev-latest" } }),
@@ -348,5 +331,15 @@ test("invalid classifier or prompt is rejected at startup", async (t) => {
 		/Unknown text classifier/,
 	);
 	await writeFile(file, " \n");
-	await assert.rejects(createAgent({ home, faux: true, eventFilter: classifier }), /must contain non-blank rules/);
+	const { agent } = await createAgent({
+		home,
+		faux: true,
+		eventFilter: classifier,
+		extensions: [source("invalid-rules")],
+	});
+	try {
+		assert.match(JSON.stringify(await settled(agent, 1, 1)), /bypassed/);
+	} finally {
+		await agent.close();
+	}
 });

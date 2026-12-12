@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { cp, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createAgent } from "../../packages/mason-core/index.ts";
+
+const home = await mkdtemp(join(tmpdir(), "mason-routines-"));
+try {
+	await cp(new URL("./skills", import.meta.url), join(home, "agent", "skills"), { recursive: true });
+	const { agent } = await createAgent({
+		home,
+		routines: true,
+		faux: [
+			{ call: "bash", arguments: { command: "cat ../skills/watch/SKILL.md" } },
+			{
+				call: "bash",
+				arguments: {
+					command: `mkdir -p ../routines && cat > ../routines/invoices.sh <<'SCRIPT'
+if test -f paid; then
+  echo '{"id":"invoice-374-paid","kind":"invoice","summary":"Invoice 374 was paid"}'
+fi
+SCRIPT
+touch paid`,
+				},
+			},
+			{ call: "tool_search", arguments: { query: "set_routine" } },
+			{ call: "mcp__mason__set_routine", arguments: { name: "invoices", everySeconds: 60 } },
+			"Watching invoices.",
+			"Invoice 374 was paid.",
+		],
+	});
+	try {
+		const submission = await agent.submit("Let me know when invoice 374 is paid.", "followUp");
+		assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
+		const signal = AbortSignal.timeout(5000);
+		while (!(await agent.entries()).some((e) => e.kind === "mason.service-events"))
+			await delay(20, undefined, { signal });
+		await agent.mcp!.callTool("set_routine", { name: "invoices", everySeconds: 0 });
+		console.log("Invoice event received; watcher stopped.");
+	} finally {
+		await agent.close();
+	}
+} finally {
+	await rm(home, { recursive: true, force: true });
+}

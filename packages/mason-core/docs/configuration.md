@@ -6,7 +6,7 @@ someone to edit JSON without changing the application. Both pass the same startu
 ```ts
 import { createAgent } from "mason-core";
 
-const { agent } = await createAgent({ tools: { maxDeclared: 8 } });
+const { agent } = await createAgent({ name: "assistant" });
 ```
 
 For an editable home, let the helper load the file first:
@@ -23,22 +23,21 @@ and reopen the agent to apply edits; a running agent does not watch the file.
 
 ## Home files
 
-Opening an agent requires a real directory, even with inline config and `storage: "memory"`. The home is the
-source of truth for the profile, skills, and dated logs the agent reads and revises. In-memory storage applies
-to the conversation database, not those files. Mason creates missing home directories.
+Opening an agent requires a real directory, even with inline config and `storage: "memory"`. Mason keeps service state on the host. The profile, logs, skills and scripts live on the execution device,
+not in the conversation database.
 
 Paths are relative to the home directory:
 
 | Path | Purpose |
 | --- | --- |
-| `service/settings.json` | Model selection, the optional declared-tool cap, and the optional SSH endpoint. |
+| `service/settings.json` | Model selection and the optional SSH endpoint. |
 | `service/data/models.json` | Provider endpoints and model definitions, in [Pi's catalog format](https://github.com/earendil-works/pi/blob/v1.5.0/packages/coding-agent/docs/models-configuration.md). |
 | `service/auth.json` | Provider credentials, read by Pi. |
 | `service/soul.md` | Agent instructions. |
 | `service/extensions/` | Trusted executable extensions, loaded only when the host opts in. |
 | `service/data/agent.sqlite` | Conversation state with default SQLite storage. |
 | `service/data/files.sqlite` | Snapshots, linked-file records and answer resolutions; file IDs persist even with `storage: "memory"`. |
-| `agent/` | Profile, logs, and skills. Coding tools start in `agent/workspace/`. |
+| `agent/` | Local device only. Bash starts in `agent/workspace/`, one level below the profile, logs and skills. |
 
 If no settings file exists, `loadHomeConfig` seeds it with the default model. An existing settings file is never rewritten:
 
@@ -57,28 +56,54 @@ must support the chosen level. Mason checks the provider/model against `models.j
 In code, put model selection in the `model` group with those same fields; omitted fields use the defaults above.
 Unknown JSON fields and invalid settings are rejected by name. Pi's model catalog and credentials stay separate.
 
+## Device memory
+
+On a local device Mason creates `<home>/agent/` as before. On SSH, provision or mount the same directory at
+`<workspaceDir>/agent/` **on the device**. For example, with `workspaceDir: "/work"`, mount only the agent
+directory at `/work/agent`, never `service/` or the whole home. The workspace itself still holds `inbox/` and `out/`.
+Mason does not mount, sync, or fall back to a host copy. A missing directory means no memory section. If the device
+is offline or the read times out, chat continues without memory and retries on the next request.
+
+Each request reads the current profile and skill headers together through Pi (two-second deadline, `python3` on
+an OS with POSIX descriptor-relative file operations). The memory section is at most 10,000 characters, including
+up to 4,800 for `profile.md`. The agent can edit files immediately with Bash. `log/YYYY-MM-DD.md` is read on demand.
+These paths are not a sandbox: give the device account only the permissions you intend the agent to have.
+
+### Skills
+
+Put each skill in `agent/skills/<name>/SKILL.md`. For example, `agent/skills/caulk/SKILL.md`:
+
+```markdown
+---
+name: caulk
+description: Repair a leaking wooden hull with the materials already on board.
+---
+Check the seams before choosing a filler.
+```
+
+Skills are for the agent, not chat commands. A user sends ordinary language and media. Mason indexes names,
+descriptions (up to 1,024 characters) and device paths. It inspects at most 128 directory entries, reads up to
+8 KiB of each header, and shows up to 30 skills, newest first. Use lowercase letters, digits and single internal
+hyphens for names. Malformed files, symlinks, files over 32 KiB and skills marked `disable-model-invocation: true`
+are omitted. There is no separate user invocation path. Bash can still read the files.
+
 ## Tools
 
-A fresh conversation starts with `tool_search` and `codemode`. Coding, memory, and extension tools are deferred
-by default. Extensions can list their own tools in [`visibleTools`](extensions-and-tools.md#tool-discovery) to show
-them immediately, in addition to the budget.
+A fresh conversation declares only `bash`, `read_image` and `tool_search`. Bash handles text and commands;
+`read_image` returns a JPEG, PNG, GIF or WebP attachment on the same device, never text. Pi's native search loads
+matching tools for the next request. Loaded tools can persist on the same conversation after a restart. See
+[tool discovery](extensions-and-tools.md#tool-discovery) for external MCP servers and device routines.
 
-`tools.maxDeclared` is a positive safe integer, default **2**. Raise it to declare more tools at startup, or set it
-to **1** to start with search instead of both built-in discovery tools. Explicitly deferred tools and tools callable
-only by other tools are not promoted by this setting or by `visibleTools`. Tools loaded by `tool_search` can take
-the active list over the budget and can stay available when you reopen the same conversation.
-
-To change only this setting in `service/settings.json`, add the `tools` field alongside any existing model fields:
-
-```json
-{ "tools": { "maxDeclared": 8 } }
-```
+**Upgrading from v0.2:** remove `tools.maxDeclared` (including the `tools` block in settings) and `visibleTools`.
+Replace `agent.revise()`, `revise`, and `revisionMaxTurns` with `agent.dream()`, `dreaming`, and `dreamMaxTurns`.
+Finish active work before upgrading. Existing completed revisions still count as memory checkpoints. Local files
+stay in place. For SSH, mount the existing `agent/` as described above, or copy its memory files to an empty
+device `agent/` once and verify them before retiring the old copy. Do not copy credentials or host state.
 
 ### Foreground delegation
 
-`delegate` is a direct model tool, discoverable through `tool_search` under the same declaration budget as other tools.
-It runs sequentially in the parent turn. The child uses the parent's model and existing Pi workspace and device. It gets a fixed prompt and only the four stock coding tools and
-Code Mode for composing them. It does not get memory tools, the parent's extension hooks or tools, or another
+`delegate` is discoverable through `tool_search`. It runs sequentially in the parent turn. The child uses the
+parent's model and device with a fixed prompt and the three initial tools. It has no parent integrations or recursive
 `delegate`. The limit is 20 model turns; hitting it returns `turn_limit` to the parent. Stopping the parent stops the
 child and waits for it to be idle. Replay reuses the call's child and request rather than posting the task again;
 this is not an exactly-once guarantee for the child tools' side effects.
@@ -148,8 +173,8 @@ uses the local device, as before.
 
 `test/podman-device.sh` proves this slice on one machine with rootless Podman. It builds a small Ubuntu 24.04 image
 with `sshd` and `python3`, generates a throwaway device key, a client key and `known_hosts`, publishes `sshd` on a free
-loopback port, and mounts one empty directory as `/workspace`. Mason's home, its durable state and the client key stay
-in a host directory the container never sees; only the device's own host key is mounted into it. The script removes
+loopback port, and mounts the workspace at `/workspace` and the editable agent directory at `/workspace/agent`.
+Mason's service state and the client private key stay on the host. The script removes
 the container, the keys and the workspace on exit and keeps the image cached for the next run; it refuses a rootful
 Podman, where the boundary under test would not exist. It needs Node 26, Podman and an OpenSSH client.
 
@@ -159,7 +184,7 @@ bash packages/mason-core/test/podman-device.sh
 
 It runs three scripted sessions: describe the device and stage an upload, confirm the upload by digest and stop the
 container during a running command, then reopen Mason while the device is still stopped. It checks where the tool
-ran, that it could not see Mason's home, that SQLite stayed in the host home, and that both the interrupted command
+ran, that a profile edit reached the mounted directory, that SQLite stayed on the host, and that both the interrupted command
 and a later connection attempt report unavailability without running on the host or losing conversation history. Pass `--serve` to keep the device up
 and print a `MASON_HOME` whose `settings.json` names it, for starting the TUI by hand:
 
@@ -190,7 +215,16 @@ Transfer uses the same Pi device as the tools. The device needs `python3` on `PA
 file operations to open each export path component without following symlinks. If the device cannot do this,
 Mason refuses the transfer rather than falling back to an unchecked read.
 
-## Context and memory revision
+## Context and dreaming
+
+`agent.dream()` schedules a private maintenance turn at a foreground boundary. It uses the same model, device,
+extensions and tool selection as chat, including tools already discovered. A short instruction and up to 8,000
+characters of recent evidence go to a durable child conversation, not into the user's chat. This is **not** a
+separate permission level: enforce authorization in integrations, not by relying on the dream prompt.
+
+With fewer than five tool results since the last successful dream, Mason skips the run. Failed, timed-out (90s)
+or cancelled dreams do not consume the checkpoint. Inspect `mason.dream` in entries. Soft maintenance runs a
+dream before compaction; `agent.compact()` alone never starts a dream.
 
 These are TypeScript options only. Tune them if maintenance runs too often or the agent reaches the model's
 context limit before it can summarize. The used-token and remaining-token thresholds are alternatives: the first
@@ -203,10 +237,10 @@ one reached triggers that stage.
 | `maintenance.hardUsedTokens` | 300,000 | Block on compaction at this many used tokens. |
 | `maintenance.hardRemainingTokens` | 16,000 | Block on compaction when this few context tokens remain. |
 | `maintenance.keepRecentTokens` | 20,000 | Keep this many recent tokens out of the summary. |
-| `revise` | `true` | Set `false` to skip automatic memory revision, not compaction. |
-| `revisionMaxTurns` | 20 | Cap the number of model turns in a revision. |
+| `dreaming` | `true` | Set `false` to skip automatic dreaming, not compaction. |
+| `dreamMaxTurns` | 20 | Cap the number of model turns in a dream. |
 
-Token thresholds and the revision turn limit must be positive safe integers. Soft thresholds must trigger before hard
+Token thresholds and the dream turn limit must be positive safe integers. Soft thresholds must trigger before hard
 thresholds. See [the package entry point](../index.ts) for the full startup configuration.
 
 ## Startup options
@@ -215,13 +249,14 @@ thresholds. See [the package entry point](../index.ts) for the full startup conf
 | --- | --- | --- |
 | `home`, `name` | Code | Choose a home path, or a name under `~/.mason` when no path is supplied. |
 | `model` | Code or home JSON | Pick the provider, model, and thinking level. In JSON these are top-level fields. |
-| `tools` | Code or home JSON | Tune the initial tool declarations. |
+| `mcp` | Code | Supply connected MCP clients, keyed by server name. |
+| `routines` | Code | Opt in to [device watchers](extensions-and-tools.md#device-routines). Off by default. |
 | `soul` | Code | Seed the instructions when the home has no soul file. Edit the existing soul file to change it. |
 | `storage` | Code | Use SQLite by default, or keep conversation state in memory. |
 | `faux` | Code | Use a scripted model for offline runs. |
 | `files` | Code | Set the file-transfer size, count, and retention limits. |
 | `ssh` | Code or home JSON | Use a separate [SSH device](#ssh-execution-device) for tools and workspace I/O. |
-| `maintenance`, `revise`, `revisionMaxTurns` | Code | Set context and revision policies. |
+| `maintenance`, `dreaming`, `dreamMaxTurns` | Code | Set context and dreaming policies. |
 | `extensions` | Code or trusted home modules | Register [tools and services](extensions-and-tools.md#extensions-from-a-home). |
 | `eventFilter` | Code | Select a [Pi classifier for service events](extensions-and-tools.md#optional-event-filter). |
 

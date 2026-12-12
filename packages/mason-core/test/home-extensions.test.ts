@@ -23,7 +23,6 @@ test("home extensions are opt-in and a file-backed tool runs through createAgent
 		join(dir, "greet #1.mts"),
 		`export default {
 			name: "greeting",
-			visibleTools: ["greet"],
 			tools: [{name: "greet", description: "Greet Mason", parameters: {type: "object"},
 				async execute() { return {output: [{type: "text", text: "Hello from a home extension!"}]} }}]
 		};`,
@@ -31,13 +30,16 @@ test("home extensions are opt-in and a file-backed tool runs through createAgent
 	assert.equal((await loadHomeConfig(home)).extensions, undefined);
 	const { agent } = await createAgent({
 		...(await load()),
-		faux: [{ call: "greet", arguments: {} }, "Done"],
+		faux: [{ call: "tool_search", arguments: { query: "greet" } }, { call: "greet", arguments: {} }, "Done"],
 		storage: "memory",
 	});
 	try {
 		const submission = await agent.submit("Greet Mason.", "followUp");
 		assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
-		assert.match(JSON.stringify((await agent.entries()).find(ToolResultEntry.is)), /Hello from a home extension!/);
+		assert.match(
+			JSON.stringify((await agent.entries()).filter(ToolResultEntry.is).at(-1)),
+			/Hello from a home extension!/,
+		);
 	} finally {
 		await agent.close();
 	}
@@ -94,10 +96,10 @@ test("bad modules fail with their path; inline startup never imports them", asyn
 test("duplicate extension names identify the disk file and never replace built-ins", async (t) => {
 	const { dir, load } = await fixture(t);
 	await load();
-	await writeFile(join(dir, "a.mjs"), 'export default { name: "memory" };');
+	await writeFile(join(dir, "a.mjs"), 'export default { name: "device" };');
 	const config = await load();
 	const open = () => createAgent({ ...config, faux: true, storage: "memory" });
-	await assert.rejects(open, /a\.mjs: Duplicate extension "memory"/);
-	await writeFile(join(dir, "b.mjs"), 'export default { name: "memory" };');
-	await assert.rejects(load, /b\.mjs: Duplicate extension "memory" \(also in .*a\.mjs\)/);
+	await assert.rejects(open, /a\.mjs: Duplicate extension "device"/);
+	await writeFile(join(dir, "b.mjs"), 'export default { name: "device" };');
+	await assert.rejects(load, /b\.mjs: Duplicate extension "device" \(also in .*a\.mjs\)/);
 });

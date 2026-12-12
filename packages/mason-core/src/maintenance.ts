@@ -13,7 +13,7 @@ import {
 	type RunSummary,
 	type TaskId,
 } from "@earendil-works/pi-durable";
-import type { revision } from "./revision.ts";
+import type { createDreaming } from "./dreaming.ts";
 
 const defaults = {
 	softUsedTokens: 250_000,
@@ -57,7 +57,7 @@ const Progress = defineDoc<{ compaction?: TaskId; revision?: TaskId }>({
 
 export function automaticMaintenance(
 	getRoot: () => { root: Conversation; harness: Harness },
-	task: ReturnType<typeof revision>["task"] | undefined,
+	task: ReturnType<typeof createDreaming>["task"] | undefined,
 	softTokens: number,
 ) {
 	// shortcut: afterRun holds the final boundary for both queue modes, until pi-durable can drain steers separately.
@@ -67,12 +67,12 @@ export function automaticMaintenance(
 		const message = (await api.entry(answer, context))?.model?.[0];
 		if (message?.role !== "assistant" || calculateContextTokens(message.usage) < softTokens) return;
 		if (task !== undefined) {
-			const revision = await root.commit(async (tx) => {
+			const dream = await root.commit(async (tx) => {
 				const progress = await tx.doc(Progress, api.taskId);
 				progress.revision ??= await tx.createTask(task, null, { ownership: { kind: "task", taskId: api.taskId } });
 				return progress.revision;
 			}, context);
-			await harness.waitForTask(revision, context);
+			await harness.waitForTask(dream, context);
 		}
 		const id = await root.commit(async (tx) => {
 			const progress = await tx.doc(Progress, api.taskId);

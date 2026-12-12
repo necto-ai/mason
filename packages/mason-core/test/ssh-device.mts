@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import { LiveDoc } from "@earendil-works/pi-durable";
 import { createAgent, type FauxStep, type SshDeviceOptions, ToolResultEntry } from "../index.ts";
+import { chatFixture, reply, systemPrompt } from "./chat-fixture.ts";
 
 const [fixture, port, user] = process.argv.slice(2);
 assert.ok(fixture && port && user, "Usage: node ssh-device.mts <fixture directory> <port> <user>");
@@ -26,8 +28,7 @@ async function run(suffix: string, device: SshDeviceOptions, step: FauxStep) {
 		home,
 		ssh: device,
 		faux: [step, "Finished"],
-		revise: false,
-		tools: { maxDeclared: 12 },
+		dreaming: false,
 	});
 	try {
 		const submission = await agent.submit("Run one workspace tool", "followUp");
@@ -35,12 +36,72 @@ async function run(suffix: string, device: SshDeviceOptions, step: FauxStep) {
 	} finally {
 		await agent.close();
 	}
-	const reopened = await createAgent({ home, ssh: device, faux: true, revise: false });
+	const reopened = await createAgent({ home, ssh: device, faux: true, dreaming: false });
 	try {
 		return JSON.stringify((await reopened.agent.entries()).filter(ToolResultEntry.is));
 	} finally {
 		await reopened.agent.close();
 	}
+}
+
+const host = join(fixture, "host-memory");
+const deviceAgent = join(ssh.workspaceDir, "agent");
+await mkdir(join(host, "agent"), { recursive: true });
+await writeFile(join(host, "agent", "profile.md"), "host-only-profile");
+const prompts: string[] = [];
+const cleanup: (() => void)[] = [];
+await chatFixture(
+	{
+		after: (fn) => {
+			cleanup.push(fn as () => void);
+		},
+	},
+	host,
+	(body, res) => {
+		prompts.push(systemPrompt(body));
+		reply(
+			res,
+			prompts.length === 2
+				? { call: "bash", arguments: { command: "echo device-updated > agent/profile.md" } }
+				: "ok",
+		);
+	},
+);
+try {
+	const open = () => createAgent({ home: host, ssh });
+	let { agent } = await open();
+	const ask = async () =>
+		assert.equal((await (await agent.submit("check", "followUp")).wait(BACKGROUND_CONTEXT)).status, "done");
+	try {
+		await ask();
+		assert.doesNotMatch(prompts[0]!, /<memory>|host-only-profile/);
+		await mkdir(join(deviceAgent, "skills", "invoices"), { recursive: true });
+		await writeFile(
+			join(deviceAgent, "skills", "invoices", "SKILL.md"),
+			"---\ndescription: Check invoices\n---\nDo not preload me",
+		);
+		await writeFile(join(deviceAgent, "profile.md"), "device-profile");
+		await ask();
+		assert.match(prompts[1]!, /device-profile/);
+		assert.match(prompts[1]!, /agent\/skills\/invoices\/SKILL.md/);
+		assert.doesNotMatch(prompts[1]!, /Do not preload me|host-only-profile/);
+		assert.match(prompts[2]!, /device-updated/);
+	} finally {
+		await agent.close();
+	}
+	({ agent } = await open());
+	try {
+		await ask();
+		assert.match(prompts[3]!, /device-updated/);
+		await rename(deviceAgent, join(ssh.workspaceDir, "unmounted"));
+		await ask();
+		assert.doesNotMatch(prompts[4]!, /<memory>|host-only-profile|device-updated/);
+		assert.equal(await readFile(join(host, "agent", "profile.md"), "utf8"), "host-only-profile");
+	} finally {
+		await agent.close();
+	}
+} finally {
+	for (const close of cleanup) close();
 }
 
 await run("healthy", ssh, {
@@ -52,7 +113,7 @@ await run("healthy", ssh, {
 assert.equal(await readFile(join(ssh.workspaceDir, "from-device"), "utf8"), join(fixture, "device-home"));
 await assert.rejects(readFile(join(fixture, "host-healthy", "agent", "workspace", "from-device")), /ENOENT/);
 assert.match(
-	await run("ordinary-error", ssh, { call: "read", arguments: { path: "missing-file.txt" } }),
+	await run("ordinary-error", ssh, { call: "read_image", arguments: { path: "missing-file.txt" } }),
 	/no such file/i,
 );
 assert.match(
@@ -62,15 +123,7 @@ assert.match(
 
 const refusedSteps: readonly Exclude<FauxStep, string>[] = [
 	{ call: "bash", arguments: { command: "echo must-not-run" } },
-	{ call: "read", arguments: { path: "from-device" } },
-	{ call: "write", arguments: { path: "refused", content: "must-not-write" } },
-	{
-		call: "edit",
-		arguments: {
-			path: "from-device",
-			edits: [{ oldText: join(fixture, "device-home"), newText: "must-not-write" }],
-		},
-	},
+	{ call: "read_image", arguments: { path: "from-device" } },
 ];
 for (const name of ["missing", "changed"]) {
 	const device = { ...ssh, knownHostsFile: join(fixture, `${name}_known_hosts`) };
@@ -100,9 +153,8 @@ try {
 	const { agent } = await createAgent({
 		home: join(fixture, "host-abort"),
 		ssh: { ...ssh, port: address.port },
-		tools: { maxDeclared: 12 },
 		faux: [{ call: "bash", arguments: { command: "echo must-not-run" } }, "Finished"],
-		revise: false,
+		dreaming: false,
 	});
 	try {
 		const signal = AbortSignal.timeout(10_000);
@@ -110,6 +162,11 @@ try {
 		const submission = await agent.submit("Cancel during startup", "followUp");
 		await connected;
 		const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
+		// The live memory lookup times out first. Wait until the tool itself is blocked in the SSH handshake.
+		while (
+			!(await agent.harness.snapshot(LiveDoc, agent.id, context))?.tools?.some((slot) => slot.status === "running")
+		)
+			await delay(15, undefined, { signal });
 		const abort = agent.conversation.abort(context);
 		if (await Promise.race([abort.then(() => false), delay(250, true)])) {
 			console.log("Startup cancellation was pending until the fixture released the SSH handshake");

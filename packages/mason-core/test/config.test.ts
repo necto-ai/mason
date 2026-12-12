@@ -38,22 +38,10 @@ test("settings and the catalog are seeded once and left alone", async () => {
 	});
 });
 
-test("invalid tool budgets identify the field and JSON file", async () => {
+test("obsolete tool budgets are not silently accepted", async () => {
 	await withHome(async (home) => {
-		const path = homePaths(home).settings;
-		for (const maxDeclared of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-			await assert.rejects(
-				createAgent({ home, tools: { maxDeclared } }),
-				/tools\.maxDeclared must be a positive safe integer/,
-			);
-			await writeFile(path, JSON.stringify({ tools: { maxDeclared } }));
-			await assert.rejects(
-				loadHomeConfig(home),
-				/settings\.json: tools\.maxDeclared must be a positive safe integer/,
-			);
-		}
-		await writeFile(path, JSON.stringify({ tools: { maxDeclard: 4 } }));
-		await assert.rejects(loadHomeConfig(home), /settings\.json: tools: unknown setting "maxDeclard"/);
+		await writeFile(homePaths(home).settings, JSON.stringify({ tools: { maxDeclared: 12 } }));
+		await assert.rejects(loadHomeConfig(home), /settings\.json: unknown setting "tools"/);
 	});
 });
 
