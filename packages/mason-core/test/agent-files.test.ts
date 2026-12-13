@@ -72,6 +72,7 @@ test("the MCP prompt shows a bounded server list, not schemas; discovery persist
 		const entries = await agent.entries();
 		const first = entries.find(SystemEntry.is)?.model?.[0];
 		assert.equal(first?.role, "system");
+		assert.match(first.sections?.tools ?? "", /11 deferred tools/);
 		assert.match(first.sections?.tools ?? "", /server0.*server7 and 2 more/);
 		assert.doesNotMatch(JSON.stringify(first), /server9|lookup record/);
 		assert.match(JSON.stringify(entries.filter(ToolResultEntry.is)), /record from 9/);

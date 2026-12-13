@@ -51,7 +51,8 @@ To opt in for the repository TUI, run `npm run tui --prefix packages/mason-core 
 ## Tool discovery
 
 [The initial three tools](configuration.md#tools) are fixed. Extension and MCP tools are deferred. Pi respects
-`callers: ["tools"]`: those tools are not model-discoverable.
+`callers: ["tools"]`: those tools are not model-discoverable. The prompt counts only tools still available
+through `tool_search`, not tools already loaded or reserved for nested calls.
 
 Pass already connected Pi `McpClient` instances as `createAgent({ mcp: { calendar: client } })`. The caller
 owns connection, authentication and shutdown. Mason lists tools once on open and exposes them as
@@ -85,6 +86,23 @@ for an empty check.
 tools. To serve those tools to a trusted MCP client, call `await serveMason(agent.mcp, transport)` with a
 caller-owned Pi `McpTransport` and close the transport before closing Mason. No listener is opened by default.
 The embedding application must authenticate and authorize peers: a peer that can schedule scripts is privileged.
+
+## When to notify
+
+A wake gives Mason a chance to work, not an obligation to notify. For an event-only turn the assistant may
+finish with no reply text. Render nonempty final replies, not every wake or intermediate tool call. Direct
+questions still get an answer. The [offline consumer](../../../examples/proactive/main.mts) exercises a read-only
+lookup, a quiet refresh, a material update, a decision, a quoted approval and an ordinary question:
+
+```sh
+node examples/proactive/main.mts
+```
+
+The prompt is **not** an authorization mechanism. Authenticate the user before forwarding chat. For an
+irreversible operation the integration must independently verify a clear, current grant from that user for
+that exact action. An event, quoted approval, denial or ambiguous reply is not a grant. If the integration
+cannot enforce this at execution time, do not register the operation or give the device credentials to do it.
+Hiding a schema behind search does not restrict access.
 
 ## Service events
 
