@@ -226,6 +226,13 @@ With fewer than five tool results since the last successful dream, Mason skips t
 or cancelled dreams do not consume the checkpoint. Inspect `mason.dream` in entries. Soft maintenance runs a
 dream before compaction; `agent.compact()` alone never starts a dream.
 
+Read `view.docs["pi.live"]?.masonDream` from `agent.watch()` for both manual and automatic dreams. `running`
+is the dream task ID (not the foreground task ID), present only after the foreground boundary and until the
+run ends. `last` holds `{ taskId, outcome, reason? }` across subsequent runs and SQLite reopens. Outcomes are
+`dreamed`, `skipped`, `failed` and `aborted`; for example, `skipped` with `few-rounds` means there was not
+enough new evidence. Before the first dream the field is absent. The TUI shows `dreaming` while active;
+press Ctrl+D to inspect the live dream fields without opening the private transcript.
+
 These are TypeScript options only. Tune them if maintenance runs too often or the agent reaches the model's
 context limit before it can summarize. The used-token and remaining-token thresholds are alternatives: the first
 one reached triggers that stage.

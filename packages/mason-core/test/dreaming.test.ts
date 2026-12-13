@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { applyImmutable } from "@earendil-works/chord/delta";
 import { CompactionEntry, type TaskId } from "@earendil-works/pi-durable";
+import { statusLine } from "../../../examples/tui/status.mts";
+import type { AgentView } from "../index.ts";
 import { type Agent, createAgent, type FauxStep, ToolResultEntry, UserEntry } from "../index.ts";
 import { maintenanceLimits, maintenancePolicy } from "../src/maintenance.ts";
 import { chatFixture, reply } from "./chat-fixture.ts";
@@ -71,6 +74,14 @@ async function compact(agent: Agent) {
 	return { id, entry };
 }
 
+async function lastDream(agent: Agent) {
+	const watch = await agent.watch();
+	const status = watch.value.docs["pi.live"]?.masonDream;
+	await watch.stop();
+	assert.equal(status?.running, undefined);
+	return status?.last;
+}
+
 async function dream(agent: Agent) {
 	const id = await agent.dream(context);
 	await agent.conversation.waitForIdle(context);
@@ -101,6 +112,7 @@ test("manual dream preserves the round boundary and refreshes memory without com
 		const id = await dream(agent);
 		await compact(agent);
 		assert.deepEqual(await children(agent, id), []);
+		assert.deepEqual(await lastDream(agent), { taskId: id, outcome: "skipped", reason: "few-rounds" });
 		assert.deepEqual((await dreams(agent))[i]?.data, { taskId: id, outcome: "skipped", reason: "few-rounds" });
 	}
 	await finishFollowUp(agent, `And the fifth? ${"x".repeat(1_000)} tail beyond the cap`);
@@ -196,6 +208,7 @@ test("a failed Bash command fails the dream, not the compaction, and doesn't mov
 	await mkdir(path, { recursive: true });
 	const failedId = await dream(agent);
 	await compact(agent);
+	assert.deepEqual(await lastDream(agent), { taskId: failedId, outcome: "failed", reason: "tool-error" });
 	const [failedRevision] = await dreams(agent);
 	assert.deepEqual(failedRevision?.data, {
 		taskId: failedId,
@@ -327,6 +340,7 @@ test("cancelling dream stops its child without consuming the boundary", { timeou
 		const id = await agent.dream(context);
 		await held.promise;
 		await agent.conversation.abort(context);
+		assert.deepEqual(await lastDream(agent), { taskId: id, outcome: "aborted" });
 		await disconnected.promise;
 		await assertDreamAborted(agent, id);
 		assert.deepEqual(await dreams(agent), []);
@@ -446,6 +460,7 @@ test(
 		await entered.promise;
 		const id = await agent.dream();
 		assert.equal(await agent.dream(), id);
+		assert.equal(await lastDream(agent), undefined);
 		const queued = await agent.submit("What's next?", "followUp");
 		release.resolve();
 		assert.equal((await foreground.wait(context)).status, "done");
@@ -464,3 +479,71 @@ test(
 		assert.doesNotMatch(chat, /internal maintenance/);
 	},
 );
+
+for (const mode of ["manual", "automatic"])
+	test(`${mode} dream: one native watch for running, terminal and reopened status`, { timeout: 15000 }, async (t) => {
+		const { agent: seeded, home } = await fixture(t, five, true, "sqlite");
+		await finishFollowUp(seeded, "Make findings");
+		await seeded.close();
+		const hold = Promise.withResolvers<ServerResponse>();
+		let requests = 0;
+		await chatFixture(t, home, (_body, res) => {
+			if (mode === "automatic" && requests++ === 0) reply(res, "answer", 97000);
+			else hold.resolve(res);
+		});
+		const { agent } = await createAgent({ home });
+		t.after(() => agent.close());
+		const watch = await agent.watch();
+		let snapshot = watch.value;
+		const running = Promise.withResolvers<AgentView>();
+		const terminal = Promise.withResolvers<AgentView>();
+		const errors: unknown[] = [];
+		watch.start(async (call) => {
+			if (call.kind !== "value") throw call.error;
+			try {
+				snapshot = applyImmutable(snapshot, call.ops);
+				assert.deepEqual(snapshot, call.value);
+			} catch (error) {
+				errors.push(error);
+			}
+			const status = call.value.docs["pi.live"]?.masonDream;
+			if (status?.running) running.resolve(call.value);
+			if (status?.last) terminal.resolve(call.value);
+		});
+		const manual = mode === "manual" ? await agent.dream() : undefined;
+		if (mode === "automatic") await finishFollowUp(agent, "Cross the threshold");
+		const res = await hold.promise;
+		const mid = await agent.watch();
+		const id = mid.value.docs["pi.live"]?.masonDream?.running;
+		assert.ok(id);
+		if (manual) assert.equal(id, manual);
+		else assert.notEqual(id, mid.value.docs["pi.live"]?.run?.taskId);
+		const active = await running.promise;
+		assert.equal(statusLine(active), "dreaming");
+		assert.match(statusLine(active, true), new RegExp(`pi.live.masonDream: .*"running":${id}`));
+		assert.deepEqual(active.docs["pi.live"]?.masonDream, { running: id });
+		assert.deepEqual(mid.value.docs["pi.live"]?.masonDream, { running: id });
+		await mid.stop();
+		reply(res, "private dream");
+		const expected = { last: { taskId: id, outcome: "dreamed" } };
+		const done = await terminal.promise;
+		assert.doesNotMatch(statusLine(done), /dreaming/);
+		assert.match(statusLine(done, true), /"outcome":"dreamed"/);
+		assert.deepEqual(done.docs["pi.live"]?.masonDream, expected);
+		await agent.conversation.waitForIdle(context);
+		const fresh = await agent.watch();
+		await t.waitFor(() => assert.deepEqual(snapshot, fresh.value));
+		assert.deepEqual(errors, []);
+		assert.deepEqual(fresh.value.docs["pi.live"]?.masonDream, expected);
+		await fresh.stop();
+		await watch.stop();
+		await agent.close();
+		const { agent: again } = await createAgent({ home, faux: true });
+		try {
+			const reopened = await again.watch();
+			assert.deepEqual(reopened.value.docs["pi.live"]?.masonDream, expected);
+			await reopened.stop();
+		} finally {
+			await again.close();
+		}
+	});

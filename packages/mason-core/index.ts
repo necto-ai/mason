@@ -11,7 +11,6 @@ import {
 	Harness,
 	type InboxState,
 	LiveDoc,
-	type LiveState,
 	MemoryStorage,
 	type Submission,
 	type TaskId,
@@ -21,7 +20,7 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { delegate } from "./src/delegate.ts";
 import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device.ts";
-import { createDreaming, dreamTurnLimit } from "./src/dreaming.ts";
+import { createDreaming, dreamTurnLimit, type MasonLiveState } from "./src/dreaming.ts";
 import { type EventFilterOptions, openEventFilter } from "./src/event-filter.ts";
 import { type MasonExtension, sourceName, startEvents } from "./src/events.ts";
 import { type FileOptions, fileLimits, fileStore } from "./src/file-store.ts";
@@ -54,7 +53,6 @@ export type {
 	ConversationView,
 	EntryRecord,
 	InboxState,
-	LiveState,
 	SettledSubmissionRecord,
 	Submission,
 	UsageState,
@@ -64,6 +62,7 @@ export type {
 } from "@earendil-works/pi-durable";
 export { AssistantEntry, ResetEntry, SystemEntry, ToolResultEntry, UserEntry } from "@earendil-works/pi-durable";
 export type { SshDeviceOptions } from "./src/device.ts";
+export type { MasonLiveState as LiveState } from "./src/dreaming.ts";
 export type { EventFilterOptions } from "./src/event-filter.ts";
 export type { MasonExtension, ServiceEvent } from "./src/events.ts";
 export type { FileInfo, FileLink, FileOptions, FileReference, FileUpload, StoredFile } from "./src/file-store.ts";
@@ -96,7 +95,7 @@ export interface AgentOptions {
 
 export type AgentView = ConversationView & {
 	readonly docs: {
-		readonly "pi.live"?: LiveState;
+		readonly "pi.live"?: MasonLiveState;
 		readonly "pi.inbox"?: InboxState;
 		readonly "pi.usage"?: UsageState;
 	};
