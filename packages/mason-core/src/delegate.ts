@@ -1,14 +1,12 @@
 import { contentText } from "@earendil-works/pi-ai";
-import { AssistantEntry, configure, defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { AssistantEntry, configure, defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import { deviceTools } from "./tools.ts";
 
 const instructions = `Complete the one task in the user message.
 Work in the current workspace. Do not read or modify files outside it.
-Do not start other conversations or deliver files to the user.
-Check the result when possible.
-Report what you found, what you changed, and what you could not verify.
-Keep your report concise; it is returned to the calling conversation.`;
+Never send messages, submit forms, deliver files, start another conversation or take irreversible actions. Leave decisions and approval to the parent.
+Only your final message returns to the parent. Give a TL;DR (at most 3 lines), then changes (paths, not contents), verification performed and blockers. Keep it under 4,000 characters.`;
 
 const delegateTool = defineTool({
 	name: "delegate",
@@ -54,4 +52,15 @@ const delegateTool = defineTool({
 		}
 	},
 });
-export const delegate = defineExtension({ name: "delegate", tools: [delegateTool] });
+export const delegate = defineExtension({
+	name: "delegate",
+	tools: [delegateTool],
+	sections: [
+		section("delegation", ({ agent }) => {
+			const loaded = agent.tools.some((t) => t.name === "delegate");
+			if (!loaded && !agent.deferred.some((t) => t.name === "delegate")) return;
+			const action = loaded ? "Use delegate" : "Use tool_search to find delegate";
+			return `${action} for self-contained workspace tasks involving bulk reading, long investigations or more than five tool calls. Give the objective, report format and constraints. Only the final report returns. Keep decisions and external actions here. Do not retry a stopped helper without asking.`;
+		}),
+	],
+});

@@ -12,6 +12,8 @@ import type { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTool, GenerationTask, hook, section } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
+import type { Component, TuiInputListener } from "@earendil-works/pi-tui";
+import { helperPanel } from "../../../examples/delegate/panel.mts";
 import { type Agent, type ConversationId, createAgent, type FauxStep, ToolResultEntry, UserEntry } from "../index.ts";
 
 const context = () => ({ ...BACKGROUND_CONTEXT, abortSignal: AbortSignal.timeout(15_000) });
@@ -268,4 +270,83 @@ test("a crash after the child answered reuses its exact ID, input, and answer", 
 	} finally {
 		await agent.close();
 	}
+});
+
+test("the parent delegates bounded investigations; the child gets a report contract, not authority to act", async (t) => {
+	const home = await fixture(t);
+	const { agent } = await createAgent({
+		home,
+		storage: "memory",
+		faux: [call("tool_search", { query: "delegate" }), delegate, "TL;DR: No changes.", "done"],
+	});
+	t.after(() => agent.close());
+	await (await agent.submit("Review the workspace", "followUp")).wait(context());
+	const messages = JSON.stringify((await agent.conversation.context(context())).messages);
+	assert.match(messages, /tool_search.*delegate.*bulk reading.*tool calls/i);
+	assert.match(messages, /objective.*format.*constraints/i);
+	const { child } = await report(agent);
+	const prompt = (await child.agent(context())).instructions!;
+	assert.match(prompt, /TL;DR.*3 lines.*paths.*not contents.*verification.*blockers/i);
+	assert.match(prompt, /never send.*submit/i);
+	assert.doesNotMatch(messages, /Never send messages/);
+});
+
+test("a client can enter and stop only the active helper while the parent continues", { timeout: 15000 }, async (t) => {
+	const home = await fixture(t);
+	const { agent } = await createAgent({
+		home,
+		storage: "memory",
+		faux: [
+			call("tool_search", { query: "delegate" }),
+			delegate,
+			call("bash", { command: "echo child-only-detail; exec sleep 60" }),
+			"parent continued",
+		],
+	});
+	t.after(() => agent.close());
+	const ctx = context();
+	const watch = await agent.watch(ctx);
+	let row: Component;
+	let key!: TuiInputListener;
+	const panel = helperPanel(
+		{
+			addChild(component) {
+				row = component;
+			},
+			addInputListener(listener) {
+				key = listener;
+				return () => {};
+			},
+			requestRender() {},
+		},
+		agent,
+	);
+	const screen = () => row.render(180).join("\n");
+	panel(watch.value);
+	watch.start(async (call) => {
+		if (call.kind === "value") panel(call.value);
+	});
+	const submission = await agent.submit("Inspect the fixture", "followUp");
+	await t.waitFor(() => assert.match(screen(), /delegate #\d+.*running.*inspect.*stop/));
+	const slot = watch.value.docs["pi.live"]!.tools!.find((s) => s.name === "delegate")!;
+	const graph = await agent.harness.watchTaskGraph(ctx);
+	const task = graph.value.tasks[slot.taskId!];
+	assert.equal(task?.kind, "pi.tool");
+	assert.deepEqual(task?.conversations, [(slot.details as { conversationId: ConversationId }).conversationId]);
+	await graph.stop();
+	assert.doesNotMatch(screen(), /child-only-detail/);
+	assert.deepEqual(key("\x0f"), { consume: true });
+	await t.waitFor(() => assert.match(screen(), /bash: .*child-only-detail/));
+	assert.match(screen(), new RegExp(`Helper conversation ${task!.conversations[0]}`));
+	key("\x0f");
+	assert.doesNotMatch(screen(), /child-only-detail/);
+	assert.deepEqual(key("\x18"), { consume: true });
+	assert.equal((await submission.wait(ctx)).status, "done");
+	await agent.harness.waitForIdle(ctx);
+	await t.waitFor(() => assert.doesNotMatch(screen(), /delegate/));
+	assert.equal(key("\x18"), undefined);
+	assert.match(JSON.stringify(await agent.entries()), /parent continued/);
+	assert.doesNotMatch(JSON.stringify(await agent.entries()), /child-only-detail/);
+	assert.deepEqual((await agent.harness.inspect(ctx)).tasks, []);
+	await watch.stop();
 });

@@ -6,31 +6,27 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { type ConversationId, createAgent, ToolResultEntry } from "../../packages/mason-core/index.ts";
 
 const home = await mkdtemp(join(tmpdir(), "mason-delegate-"));
+const report = "TL;DR: Greeting ready.\nChanged: hello.txt\nVerified: read it back\nBlockers: none";
 const { agent } = await createAgent({
 	home,
 	faux: [
 		{ call: "tool_search", arguments: { query: "delegate" } },
 		{ call: "delegate", arguments: { task: "Write a greeting in hello.txt" } },
-		{ call: "bash", arguments: { command: "echo 'Hello from a child!' > hello.txt && echo hello.txt" } },
-		"Wrote hello.txt.",
+		{ call: "bash", arguments: { command: "echo 'Hello from a child!' > hello.txt && cat hello.txt" } },
+		report,
 		"The delegated task is done.",
 	],
 });
 try {
-	const submission = await agent.submit("Delegate a greeting", "followUp");
-	assert.equal((await submission.wait(context)).status, "done");
-	const result = (await agent.entries())
-		.filter(ToolResultEntry.is)
-		.flatMap((entry) => entry.model ?? [])
-		.find((message) => message.role === "toolResult" && message.toolName === "delegate");
+	await (await agent.submit("Delegate a greeting", "followUp")).wait(context);
+	const result = (await agent.entries()).filter(ToolResultEntry.is).at(-1)?.model?.[0];
 	assert.equal(result?.role, "toolResult");
-	assert.deepEqual(result.content, [{ type: "text", text: "Wrote hello.txt." }]);
-	const details = result.details;
-	assert.ok(details && typeof details === "object" && "conversationId" in details);
-	const child = await agent.harness.conversation(details.conversationId as ConversationId, context);
+	assert.deepEqual(result.content, [{ type: "text", text: report }]);
+	const { conversationId } = result.details as { conversationId: ConversationId };
+	const child = await agent.harness.conversation(conversationId, context);
 	assert.ok(child);
-	const { items } = await child.entries({ order: "ascending" }, 20, undefined, context);
-	assert.ok(items.some((entry) => ToolResultEntry.is(entry) && JSON.stringify(entry.model).includes("hello.txt")));
+	assert.match(JSON.stringify((await child.context(context)).messages), /Hello from a child!/);
+	assert.doesNotMatch(JSON.stringify(await agent.entries()), /Hello from a child!/);
 	console.log(`delegate: done; child conversation ${child.id} is readable`);
 } finally {
 	await agent.close();
