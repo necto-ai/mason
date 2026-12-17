@@ -4,7 +4,15 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { AssistantEntry, createAgent, ToolResultEntry } from "../packages/mason-core/index.ts";
 
-const readProfile = { call: "bash", arguments: { command: "cat ../profile.md" } };
+const bash = (command: string) => ({
+	call: "codemode",
+	arguments: {
+		code: `const result = await tools.bash(${JSON.stringify({ command })});
+if (result.exitCode !== 0) throw new Error(result.output || "bash failed");
+return result.output;`,
+	},
+});
+const readProfile = bash("cat ../profile.md");
 
 const home = await mkdtemp(join(tmpdir(), "mason-check-"));
 const { agent } = await createAgent({
@@ -13,7 +21,7 @@ const { agent } = await createAgent({
 		...Array.from({ length: 5 }, () => readProfile),
 		"I read the profile.",
 		readProfile,
-		{ call: "bash", arguments: { command: "echo 'They build boats with oak keels.' > ../profile.md" } },
+		bash("echo 'They build boats with oak keels.' > ../profile.md"),
 		"I updated the profile.",
 		"The person builds boats.",
 	],
@@ -21,8 +29,8 @@ const { agent } = await createAgent({
 });
 try {
 	const initial = await agent.conversation.agent(context);
-	if (initial.tools.map((tool) => tool.name).join(",") !== "bash,read_image,tool_search") {
-		throw new Error("expected only bash, read_image and tool_search to be offered initially");
+	if (initial.tools.map((tool) => tool.name).join(",") !== "codemode") {
+		throw new Error("expected only codemode to be offered initially");
 	}
 	await writeFile(join(home, "agent", "profile.md"), "They are a boat builder.\n");
 	const submission = await agent.submit("hello, who are you?", "followUp");

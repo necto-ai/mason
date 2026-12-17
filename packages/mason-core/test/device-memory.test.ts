@@ -9,6 +9,7 @@ import { createAgent, type FauxStep } from "../index.ts";
 import { localDevice } from "../src/device.ts";
 import { deviceMemory, RoutineFailure } from "../src/memory.ts";
 import { type ChatRequest, chatFixture, reply, systemPrompt } from "./chat-fixture.ts";
+import { bash } from "./codemode.ts";
 
 const root = "..";
 const profile = `${root}/profile.md`;
@@ -46,13 +47,8 @@ test(
 		);
 		const requests: ChatRequest[] = [];
 		const steps: FauxStep[] = [
-			{ call: "bash", arguments: { command: "echo 'Prepare invoices in green.' > ../profile.md" } },
-			{
-				call: "bash",
-				arguments: {
-					command: "sed -i 's/^description:.*/description: Tie only floating lines/' ../skills/knots/SKILL.md",
-				},
-			},
+			bash("echo 'Prepare invoices in green.' > ../profile.md"),
+			bash("sed -i 's/^description:.*/description: Tie only floating lines/' ../skills/knots/SKILL.md"),
 			"Saved the correction.",
 			"Use green for invoices.",
 		];
@@ -78,11 +74,10 @@ test(
 				first,
 				/SKILL BODY PRIVATE|LOG BODY PRIVATE|PROFILE TAIL|EXPLICIT ONLY|MISMATCH|BAD DIRECTORY|TOO LONG|OVERSIZE|ESCAPED|malformed/,
 			);
-			assert.deepEqual(requests[0]!.tools?.map((t) => t.function.name).sort(), [
-				"bash",
-				"read_image",
-				"tool_search",
-			]);
+			assert.deepEqual(
+				requests[0]!.tools?.map((t) => t.function.name),
+				["codemode"],
+			);
 			assert.ok(requests[0]!.tools?.every((tool) => !tool.function.name.startsWith("memory_")));
 			assert.match(systemPrompt(requests[1]!), /invoices in green/);
 			assert.match(systemPrompt(requests[2]!), /Tie only floating lines/);

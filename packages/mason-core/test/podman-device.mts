@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { createAgent, type FauxStep, type SshDeviceOptions, ToolResultEntry, UserEntry } from "../index.ts";
+import { script } from "./codemode.ts";
 
 const [fixture, portText, container] = process.argv.slice(2);
 assert.ok(fixture && portText && container, "Usage: node podman-device.mts <fixture> <port> <container>");
@@ -25,6 +26,9 @@ const shared = join(fixture, "workspace");
 const leaked = join(fixture, "host-leak");
 const uploadBytes = Uint8Array.from({ length: 1024 }, (_, i) => i % 251);
 
+const bash = (command: string, options: { readonly timeout?: number } = {}): FauxStep =>
+	script(`const result = await tools.bash(${JSON.stringify({ command, ...options })}); return result.output;`);
+
 const open = (steps: readonly FauxStep[]) => createAgent({ home, ssh, faux: steps, dreaming: false });
 
 async function submit(agent: Awaited<ReturnType<typeof open>>["agent"], text: string) {
@@ -36,21 +40,18 @@ async function lastToolResult(agent: Awaited<ReturnType<typeof open>>["agent"]) 
 	return JSON.stringify((await agent.entries()).filter(ToolResultEntry.is).at(-1));
 }
 
-const inspect: FauxStep = {
-	call: "bash",
-	arguments: {
-		command: [
-			". /etc/os-release",
-			"echo device-memory > agent/profile.md",
-			'printf "%s\\n" "$PRETTY_NAME"',
-			'printf "%s" "$PRETTY_NAME" > device.txt',
-			'printf "%s" "$HOME" > home.txt',
-			"test -f /run/.containerenv && printf container > marker.txt",
-			'printf "%s" "$(pwd)" > cwd.txt',
-			`test -e '${home}' && printf visible > host-visible.txt`,
-		].join("; "),
-	},
-};
+const inspect = bash(
+	[
+		". /etc/os-release",
+		"echo device-memory > agent/profile.md",
+		'printf "%s\\n" "$PRETTY_NAME"',
+		'printf "%s" "$PRETTY_NAME" > device.txt',
+		'printf "%s" "$HOME" > home.txt',
+		"test -f /run/.containerenv && printf container > marker.txt",
+		'printf "%s" "$(pwd)" > cwd.txt',
+		`test -e '${home}' && printf visible > host-visible.txt`,
+	].join("; "),
+);
 
 const first = await open([inspect, "Finished", "Finished"]);
 let staged: string;
@@ -80,16 +81,8 @@ assert.deepEqual(
 );
 
 const digest = createHash("sha256").update(uploadBytes).digest("hex");
-const verify: FauxStep = {
-	call: "bash",
-	arguments: {
-		command: `test -f /workspace/inbox/${staged}/a.bin && sha256sum /workspace/inbox/${staged}/a.bin`,
-	},
-};
-const interrupt: FauxStep = {
-	call: "bash",
-	arguments: { command: `printf started > in-flight; sleep 40; printf leaked > '${leaked}'`, timeout: 45 },
-};
+const verify = bash(`test -f /workspace/inbox/${staged}/a.bin && sha256sum /workspace/inbox/${staged}/a.bin`);
+const interrupt = bash(`printf started > in-flight; sleep 40; printf leaked > '${leaked}'`, { timeout: 45 });
 const second = await open([verify, "Finished", interrupt, "Finished"]);
 try {
 	await submit(second.agent, "Confirm the upload is here.");
@@ -110,7 +103,7 @@ try {
 	await second.agent.close();
 }
 
-const offline: FauxStep = { call: "bash", arguments: { command: `printf leaked > ${leaked}`, timeout: 5 } };
+const offline = bash(`printf leaked > ${leaked}`, { timeout: 5 });
 const third = await open([offline, "Finished"]);
 try {
 	await submit(third.agent, "Try it once more");

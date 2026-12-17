@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createAgent, loadHomeConfig, ToolResultEntry } from "../index.ts";
+import { script } from "./codemode.ts";
 
 async function fixture(t: TestContext) {
 	const home = await mkdtemp(join(tmpdir(), "mason-ext-"));
@@ -30,7 +31,14 @@ test("home extensions are opt-in and a file-backed tool runs through createAgent
 	assert.equal((await loadHomeConfig(home)).extensions, undefined);
 	const { agent } = await createAgent({
 		...(await load()),
-		faux: [{ call: "tool_search", arguments: { query: "greet" } }, { call: "greet", arguments: {} }, "Done"],
+		faux: [
+			script(
+				`const found = await searchTools("greet");\n` +
+					`if (!found.some((tool) => tool.name === "greet")) throw new Error("greet was not discoverable");\n` +
+					`return await tools.greet({});`,
+			),
+			"Done",
+		],
 		storage: "memory",
 	});
 	try {

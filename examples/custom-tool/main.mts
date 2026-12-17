@@ -19,8 +19,14 @@ try {
 	const { agent } = await createAgent({
 		home,
 		faux: [
-			{ call: "tool_search", arguments: { query: "greet" } },
-			{ call: "greet", arguments: { name: "Mason" } },
+			{
+				call: "codemode",
+				arguments: {
+					code: `const found = await searchTools("greet");
+if (!found.some((tool) => tool.name === "greet")) throw new Error("greet was not discoverable");
+return await tools.greet({ name: "Mason" });`,
+				},
+			},
 			"Greeting delivered.",
 		],
 		storage: "memory",
@@ -28,7 +34,10 @@ try {
 	});
 	try {
 		const initial = await agent.conversation.agent(BACKGROUND_CONTEXT);
-		assert.deepEqual(initial.tools.map((tool) => tool.name).sort(), ["bash", "read_image", "tool_search"]);
+		assert.deepEqual(
+			initial.tools.map((tool) => tool.name),
+			["codemode"],
+		);
 		const submission = await agent.submit("Greet Mason.", "followUp");
 		assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
 		const result = (await agent.entries()).filter(ToolResultEntry.is).at(-1);

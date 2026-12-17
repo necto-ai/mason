@@ -50,14 +50,16 @@ To opt in for the repository TUI, run `npm run tui --prefix packages/mason-core 
 
 ## Tool discovery
 
-[The initial three tools](configuration.md#tools) are fixed. Extension and MCP tools are deferred. Pi respects
-`callers: ["tools"]`: those tools are not model-discoverable. The prompt counts only tools still available
-through `tool_search`, not tools already loaded or reserved for nested calls.
+A fresh conversation declares only [`codemode`](configuration.md#tools). Coding, memory, extension and MCP tools are
+deferred: inside a codemode script, find them with `searchTools()`, inspect them with `describeTool()` or
+`describeNamespace()`, and call them as `await tools.<name>(args)`. No load step is needed, and a call does not add the
+tool to the model's declared list or persist across a reopen. Pi respects `callers: ["tools"]`: those tools are not
+model-discoverable. The tools section counts the deferred tools available to scripts.
 
 Pass already connected Pi `McpClient` instances as `createAgent({ mcp: { calendar: client } })`. The caller
 owns connection, authentication and shutdown. Mason lists tools once on open and exposes them as
-`mcp__calendar__<tool>` via native `tool_search`. Only the first eight server names and an overflow count appear
-in the tools section. Reopen to refresh the catalog. `mason` is reserved for self-management.
+`mcp__calendar__<tool>` for codemode scripts to search and call. Only the first eight server names and an overflow count
+appear in the tools section. Reopen to refresh the catalog. `mason` is reserved for self-management.
 
 ### Device routines
 

@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { type Agent, createAgent, type FauxStep, type MasonExtension, SystemEntry, ToolResultEntry } from "../index.ts";
+import { type Agent, createAgent, type MasonExtension, SystemEntry, ToolResultEntry } from "../index.ts";
+import { bash, script } from "./codemode.ts";
 
 type Request = {
 	model: string;
@@ -201,8 +202,7 @@ test("a failed projection leaves the log decision pending and replay recognizes 
 	}
 });
 
-const call = (name: string, args: Record<string, string>): FauxStep => ({ call: name, arguments: args });
-const read = (path: string) => call("bash", { command: `cat ../${path}` });
+const read = (path: string) => bash(`cat ../${path}`);
 const evidence = [...Array.from({ length: 5 }, () => read("event-filter.txt")), "Done collecting evidence"];
 async function dream(agent: Agent) {
 	const submission = await agent.submit("Gather evidence for dream", "followUp", context);
@@ -234,12 +234,13 @@ test(
 			eventFilter: classifier,
 			faux: [
 				...evidence,
-				call("tool_search", { query: "test_event_filter" }),
-				{ call: "mcp__mason__test_event_filter", arguments: { prompt: candidate, event: trialEvent } },
+				script(
+					`return await tools.mcp__mason__test_event_filter(${JSON.stringify({ prompt: candidate, event: trialEvent })});`,
+				),
 				"Candidate tried but not saved",
 				...evidence,
 				read("event-filter.txt"),
-				call("bash", { command: `printf %s '${candidate}' > ../event-filter.txt` }),
+				bash(`printf %s '${candidate}' > ../event-filter.txt`),
 				"Saved",
 				"Woken",
 			],
@@ -268,7 +269,7 @@ test(
 			const result = child
 				.filter(ToolResultEntry.is)
 				.map((e) => e.model?.[0])
-				.find((m) => m?.role === "toolResult" && m.toolName === "mcp__mason__test_event_filter");
+				.find((m) => m?.role === "toolResult" && m.toolName === "codemode");
 			assert.ok(result?.role === "toolResult" && !result.isError);
 			const output = result.content.at(-1);
 			assert.ok(output?.type === "text");
@@ -313,7 +314,7 @@ test("inactive filter exposes no classifier tool, but does not hide device files
 	try {
 		const child = await dream(agent);
 		assert.equal(agent.mcp, undefined);
-		assert.doesNotMatch(JSON.stringify(child.filter(SystemEntry.is)), /mcp__mason|codemode/);
+		assert.doesNotMatch(JSON.stringify(child.filter(SystemEntry.is)), /mcp__mason/);
 		assert.match(JSON.stringify(child.filter(ToolResultEntry.is)), /Wake for appointments/);
 	} finally {
 		await agent.close();

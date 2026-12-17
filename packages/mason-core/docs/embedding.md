@@ -46,14 +46,17 @@ expected tool calls. Pass the objective, report format and constraints in `task`
 to send, submit or take irreversible actions. Keep approval with the parent and enforce permissions on the
 device and in integrations; the child uses the same shell account.
 
-`delegate({ task })` waits in the foreground for one task-owned conversation. Its completion resumes the
-calling turn exactly like another tool result, not a second wake or a background notification. The parent
-gets only the final report: a short summary, changed paths, verification and blockers. The parent tool result
-contains up to 4,000 characters of the report, or describes why the child did not answer. In a `ToolResultEntry` for
-`delegate`, read `entry.model[0].details.conversationId` and pass it to `agent.harness.conversation(id, context)`.
+`delegate` is deferred like other tools: a codemode script finds it with `searchTools()` and calls
+`await tools.delegate({ task })`. It waits in the foreground for one task-owned conversation. Its completion resumes the
+calling turn exactly like another tool result, not a second wake or a background notification. The parent gets only the
+final report: a short summary, changed paths, verification and blockers. The parent tool result contains up to 4,000
+characters of the report, or describes why the child did not answer. The child conversation belongs to the delegate
+call's owner task id: when the call is running, use `slot.taskId` from the live slot below with
+`agent.harness.commit(tx => tx.scanConversations({ ownerTaskId: slot.taskId }, 1), context)`, and capture its id before
+the call settles if you need it later. Pass the id to `agent.harness.conversation(id, context)`.
 
-During execution, find the running `delegate` slot in `view.docs["pi.live"]?.tools` from `agent.watch()`.
-Its `details.conversationId` identifies the same child. For a graph view, look up `slot.taskId` in
+During execution, find the running `delegate` slot in `view.docs["pi.live"]?.nestedTools` from `agent.watch()`
+(or `tools` when it was called directly). For a graph view, look up `slot.taskId` in
 `(await agent.harness.watchTaskGraph(context)).value.tasks` for the kind, phase and owned conversations;
 stop that watch when done. To stop only the helper, call `agent.harness.abortTask(slot.taskId, context)`.
 The parent can continue. There is at most one foreground delegate at a time.

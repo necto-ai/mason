@@ -1,5 +1,4 @@
 import { defineExtension, defineTool, section, type ToolRegistration } from "@earendil-works/pi-durable";
-import { createToolSearchTool } from "@earendil-works/pi-durable/tool-search";
 import { createBashTool, createReadTool } from "@earendil-works/pi-durable/tools";
 import { type McpClient, toLlmContent } from "@earendil-works/pi-mcp";
 import { obj, str } from "@earendil-works/pi-schema";
@@ -19,7 +18,10 @@ const image = defineTool({
 });
 export const deviceTools = defineExtension({
 	name: "device",
-	tools: [createBashTool(), image, createToolSearchTool()],
+	tools: [
+		{ ...createBashTool(), deferred: true },
+		{ ...image, deferred: true },
+	],
 });
 
 export type McpTools = Pick<McpClient, "listTools" | "callTool">;
@@ -68,7 +70,9 @@ export async function mcpExtension(servers: Readonly<Record<string, McpTools>>) 
 		sections: [
 			section("tools", ({ agent }) => {
 				const count = agent.deferred.length;
-				const hint = count ? `Use tool_search to discover ${count} deferred tool${count === 1 ? "" : "s"}.` : "";
+				const hint = count
+					? `Use codemode with searchTools() to discover ${count} deferred tool${count === 1 ? "" : "s"}.`
+					: "";
 				return [hint, serversLine].filter(Boolean).join(" ") || undefined;
 			}),
 		],

@@ -7,8 +7,7 @@ const [home, task] = process.argv.slice(2) as [string, string];
 const { agent } = await createAgent({
 	home,
 	faux: [
-		{ call: "tool_search", arguments: { query: "delegate" } },
-		{ call: "delegate", arguments: { task } },
+		{ call: "codemode", arguments: { code: `return await tools.delegate(${JSON.stringify({ task })});` } },
 		"original child report",
 	],
 	extensions: [

@@ -4,18 +4,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { createAgent } from "../index.ts";
+import { createAgent, ToolResultEntry } from "../index.ts";
 import { type ChatRequest, chatFixture, reply, systemPrompt } from "./chat-fixture.ts";
+import { script } from "./codemode.ts";
 
-test("the model sees lookup, interruption and consent rules, and only the remaining discoverable count", async (t) => {
+test("the model sees lookup, interruption and consent rules, and only codemode is declared", async (t) => {
 	const home = await mkdtemp(join(tmpdir(), "mason-lookup-"));
 	t.after(() => rm(home, { recursive: true, force: true }));
 	const requests: ChatRequest[] = [];
 	await chatFixture(t, home, (body, res) => {
 		requests.push(body);
-		reply(res, requests.length === 1 ? { call: "tool_search", arguments: { query: "delegate" } } : "Four.");
+		reply(
+			res,
+			requests.length === 1
+				? script(
+						'const found = await searchTools("delegate");\n' +
+							'if (!found.some((tool) => tool.name === "delegate")) throw new Error("delegate not found");\n' +
+							'return "found";',
+					)
+				: "Four.",
+		);
 	});
-	const { agent } = await createAgent({
+	const options = {
 		home,
 		extensions: [
 			{
@@ -23,7 +33,7 @@ test("the model sees lookup, interruption and consent rules, and only the remain
 				tools: [
 					{
 						name: "internal_only",
-						callers: ["tools"],
+						callers: ["tools"] as const,
 						description: "internal tool",
 						parameters: { type: "object" },
 						async execute() {
@@ -33,7 +43,8 @@ test("the model sees lookup, interruption and consent rules, and only the remain
 				],
 			},
 		],
-	});
+	};
+	const { agent } = await createAgent(options);
 	t.after(() => agent.close());
 	assert.equal((await (await agent.submit("Two plus two?", "followUp")).wait(context)).status, "done");
 	const [first, second] = requests;
@@ -43,14 +54,24 @@ test("the model sees lookup, interruption and consent rules, and only the remain
 	assert.match(prompt, /material.*blocker/i);
 	assert.match(prompt, /evidence.*not authorization/i);
 	assert.match(prompt, /exact action.*authenticated user.*denial.*ambiguity.*quoted/i);
-	assert.match(prompt, /1 deferred tool\b/);
+	assert.match(prompt, /Use codemode with searchTools\(\) to discover 3 deferred tools/);
 	assert.doesNotMatch(prompt, /internal_only/);
 	assert.deepEqual(
 		first!.tools?.map((t) => t.function.name),
-		["bash", "read_image", "tool_search"],
+		["codemode"],
 	);
-	assert.doesNotMatch(systemPrompt(second!), /\d+ deferred tool/);
-	assert.equal(second!.tools?.at(-1)?.function.name, "delegate");
+	assert.deepEqual(
+		second!.tools?.map((t) => t.function.name),
+		["codemode"],
+	);
+	const result = (await agent.entries())
+		.filter(ToolResultEntry.is)
+		.map((entry) => entry.model?.[0])
+		.find((message) => message?.role === "toolResult" && message.toolName === "codemode");
+	assert.ok(result?.role === "toolResult" && !result.isError);
+	const output = result.content.at(-1);
+	assert.ok(output?.type === "text");
+	assert.equal(output.text, "found");
 });
 
 test(
