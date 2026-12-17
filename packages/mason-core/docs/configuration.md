@@ -89,8 +89,8 @@ are omitted. There is no separate user invocation path. Bash can still read the 
 
 ## Tools
 
-A fresh conversation declares only `codemode`. Bash, image reads, MCP servers, device routines, extension tools and
-`delegate` are deferred: the model finds them with `searchTools()` inside a codemode script and calls them as
+A fresh conversation declares only `codemode`. Bash, image reads, MCP servers, device routines and extension tools
+are deferred: the model finds them with `searchTools()` inside a codemode script and calls them as
 `await tools.<name>(args)`, without loading them into its declared list. Bash handles text and commands;
 `read_image` returns a JPEG, PNG, GIF or WebP attachment on the same device, never text. See
 [tool discovery](extensions-and-tools.md#tool-discovery) for external MCP servers and device routines.
@@ -100,18 +100,6 @@ Replace `agent.revise()`, `revise`, and `revisionMaxTurns` with `agent.dream()`,
 Finish active work before upgrading. Existing completed revisions still count as memory checkpoints. Local files
 stay in place. For SSH, mount the existing `agent/` as described above, or copy its memory files to an empty
 device `agent/` once and verify them before retiring the old copy. Do not copy credentials or host state.
-
-### Foreground delegation
-
-`delegate` is deferred like other tools: find it with `searchTools()` and call it from a codemode script. It runs
-sequentially in the parent turn. The child uses the parent's model and device with a fixed prompt and Bash and
-`read_image` directly. It has no parent integrations or recursive `delegate`. The limit is 20 model turns; hitting it
-returns `turn_limit` to the parent. Stopping the parent stops the child and waits for it to be idle. Replay reuses the
-call's child and request rather than posting the task again; this is not an exactly-once guarantee for the child
-tools' side effects.
-
-The workspace is not an OS sandbox: the child uses the existing device permissions, including the coding shell's
-filesystem access. For isolation, arrange the device account and mounts accordingly.
 
 ## SSH execution device
 

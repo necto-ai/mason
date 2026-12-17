@@ -76,13 +76,13 @@ test("the MCP prompt shows a bounded server list, not schemas; discovery needs n
 		);
 		assert.deepEqual(
 			initial.deferred.map((t) => t.name),
-			["bash", "read_image", ...Object.keys(mcp).map((s) => `mcp__${s}__lookup`), "delegate"],
+			["bash", "read_image", ...Object.keys(mcp).map((s) => `mcp__${s}__lookup`)],
 		);
 		await (await agent.submit("Look up the record", "followUp")).wait(context);
 		const entries = await agent.entries();
 		const first = entries.find(SystemEntry.is)?.model?.[0];
 		assert.equal(first?.role, "system");
-		assert.match(first.sections?.tools ?? "", /13 deferred tools/);
+		assert.match(first.sections?.tools ?? "", /12 deferred tools/);
 		assert.match(first.sections?.tools ?? "", /server0.*server7 and 2 more/);
 		assert.doesNotMatch(JSON.stringify(first), /server9|lookup record/);
 		assert.match(JSON.stringify(entries.filter(ToolResultEntry.is)), /record from 9/);

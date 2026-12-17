@@ -21,7 +21,6 @@ import {
 } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { delegate } from "./src/delegate.ts";
 import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device.ts";
 import { createDreaming, dreamTurnLimit, type MasonLiveState } from "./src/dreaming.ts";
 import { type EventFilterOptions, openEventFilter } from "./src/event-filter.ts";
@@ -187,7 +186,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		codemode,
 		deviceTools,
 		mcp,
-		...[...(options.extensions ?? []), delegate].map((extension) => ({
+		...(options.extensions ?? []).map((extension) => ({
 			...extension,
 			tools: extension.tools?.map((tool) =>
 				declaresSoleModelTool(extension) ? tool : { ...tool, deferred: true as const },

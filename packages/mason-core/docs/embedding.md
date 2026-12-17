@@ -39,34 +39,6 @@ Use `agent.entries(limit?)` for an ascending transcript read (50 entries by defa
 view includes transcript entries and live, inbox, and usage documents. Always `await agent.close()` during shutdown.
 See [the terminal chat example](../../../examples/tui/main.mts) for a client that renders this view.
 
-## Inspect a delegated task
-
-Use `delegate` for a self-contained workspace investigation: bulk reading, a long check or more than five
-expected tool calls. Pass the objective, report format and constraints in `task`. The child is instructed not
-to send, submit or take irreversible actions. Keep approval with the parent and enforce permissions on the
-device and in integrations; the child uses the same shell account.
-
-`delegate` is deferred like other tools: a codemode script finds it with `searchTools()` and calls
-`await tools.delegate({ task })`. It waits in the foreground for one task-owned conversation. Its completion resumes the
-calling turn exactly like another tool result, not a second wake or a background notification. The parent gets only the
-final report: a short summary, changed paths, verification and blockers. The parent tool result contains up to 4,000
-characters of the report, or describes why the child did not answer. The child conversation belongs to the delegate
-call's owner task id: when the call is running, use `slot.taskId` from the live slot below with
-`agent.harness.commit(tx => tx.scanConversations({ ownerTaskId: slot.taskId }, 1), context)`, and capture its id before
-the call settles if you need it later. Pass the id to `agent.harness.conversation(id, context)`.
-
-During execution, find the running `delegate` slot in `view.docs["pi.live"]?.nestedTools` from `agent.watch()`
-(or `tools` when it was called directly). For a graph view, look up `slot.taskId` in
-`(await agent.harness.watchTaskGraph(context)).value.tasks` for the kind, phase and owned conversations;
-stop that watch when done. To stop only the helper, call `agent.harness.abortTask(slot.taskId, context)`.
-The parent can continue. There is at most one foreground delegate at a time.
-
-In the terminal example, Ctrl+O toggles a read-only view of the active helper's recent messages and live
-tool output. Ctrl+X stops it. Neither key sends a chat message. For full history, use the child conversation's
-`entries()`; `watch()` streams a window of it. Use the harness from trusted host code
-only, and authorize transcript access before showing a child to a client. The child is a record of the call, not a
-second chat to continue. See the [offline delegate example](../../../examples/delegate/main.mts).
-
 ## Transfer files
 
 ```ts

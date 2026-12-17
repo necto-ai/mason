@@ -30,7 +30,7 @@ test("default discovery declares codemode only and calls deferred tools from a s
 		);
 		assert.deepEqual(
 			initial.deferred.map((tool) => tool.name),
-			["bash", "read_image", "delegate"],
+			["bash", "read_image"],
 		);
 		assert.equal((await (await agent.submit("Discover", "followUp")).wait(context)).status, "done");
 		assert.match(JSON.stringify((await agent.entries()).filter(ToolResultEntry.is)), /discovered/);

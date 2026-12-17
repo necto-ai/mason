@@ -18,8 +18,8 @@ test("the model sees lookup, interruption and consent rules, and only codemode i
 			res,
 			requests.length === 1
 				? script(
-						'const found = await searchTools("delegate");\n' +
-							'if (!found.some((tool) => tool.name === "delegate")) throw new Error("delegate not found");\n' +
+						'const found = await searchTools("bash");\n' +
+							'if (!found.some((tool) => tool.name === "bash")) throw new Error("bash not found");\n' +
 							'return "found";',
 					)
 				: "Four.",
@@ -54,7 +54,7 @@ test("the model sees lookup, interruption and consent rules, and only codemode i
 	assert.match(prompt, /material.*blocker/i);
 	assert.match(prompt, /evidence.*not authorization/i);
 	assert.match(prompt, /exact action.*authenticated user.*denial.*ambiguity.*quoted/i);
-	assert.match(prompt, /Use codemode with searchTools\(\) to discover 3 deferred tools/);
+	assert.match(prompt, /Use codemode with searchTools\(\) to discover 2 deferred tools/);
 	assert.doesNotMatch(prompt, /internal_only/);
 	assert.deepEqual(
 		first!.tools?.map((t) => t.function.name),
