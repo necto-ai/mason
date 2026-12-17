@@ -54,13 +54,7 @@ export async function mcpExtension(servers: Readonly<Record<string, McpTools>>) 
 		}
 	}
 	const limit = 8;
-	const shown = names.slice(0, limit).map((name) => {
-		if (name !== "mason") return name;
-		const capabilities = [];
-		if (seen.has("mcp__mason__set_routine")) capabilities.push("routines");
-		if (seen.has("mcp__mason__test_event_filter")) capabilities.push("event filter");
-		return `mason (${capabilities.join(", ")})`;
-	});
+	const shown = names.slice(0, limit);
 	const serversLine = names.length
 		? `Connected MCP servers: ${shown.join(", ")}${names.length > limit ? ` and ${names.length - limit} more` : ""}.`
 		: "";

@@ -1,10 +1,8 @@
 import { type Context, withAbortSignal } from "@earendil-works/chord/context";
 import { parseFrontmatter, type SkillFrontmatter } from "@earendil-works/pi-coding-agent";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { type Receipt, type ServiceEvent, validateEvent } from "./events.ts";
+import { type ServiceEvent, validateEvent } from "./events.ts";
 
-export const EVENT_FILTER_PROMPT = "event-filter.txt";
-export const RULES_MAX_BYTES = 32 * 1024;
 const SKILL_MAX_BYTES = 32 * 1024;
 const PROFILE_MAX_CHARS = 4_800;
 const SECTION_MAX_CHARS = 10_000;
@@ -17,7 +15,7 @@ const ROUTINE_MISSING = "__mason_routine_missing__";
 // One round trip over Pi. Pin each directory and reject symlinks, special files, and hard links.
 // This constrains Mason's own I/O, not the agent's general-purpose workspace tools.
 const deviceIO = String.raw`
-import errno, itertools, json, os, re, secrets, stat, sys
+import errno, itertools, json, os, re, stat, sys
 mode, path, *args = sys.argv[1:]
 
 def directory(parent, name, create=False):
@@ -58,38 +56,16 @@ except FileNotFoundError:
     if mode == 'prompt': print('null'); sys.exit(0)
     raise
 if mode == 'probe': sys.exit(0)
-if mode in ('routine', 'check-routine'):
+if mode == 'routine':
     name = args[0]
-    script = read(directory(root, 'routines'), name + '.sh', 32768, 32768)
-    if not script:
-        if mode == 'routine': print('__mason_routine_missing__'); sys.exit(0)
-        raise ValueError('missing routine')
-    if mode == 'check-routine': sys.exit(0)
+    try: script = read(directory(root, 'routines'), name + '.sh', 32768, 32768)
+    except FileNotFoundError: script = None
+    if not script: print('__mason_routine_missing__'); sys.exit(0)
     os.execlp('bash', 'bash', '-c', script[0], name, args[1])
-if mode == 'rules':
-    limit = int(args[0])
-    item = read(root, 'event-filter.txt', limit + 1, limit)
-    if item is None or len(item[0].encode('utf-8')) > limit: raise ValueError('missing or oversized rules')
-    print(json.dumps(item[0]))
-elif mode == 'project':
-    name, raw = args
-    event = json.loads(raw)
-    log = directory(root, 'log', True)
-    item = read(log, name, 16*1024*1024, 16*1024*1024)
-    events = json.loads(item[0]) if item is not None else []
-    if not any((old['source'], old['id']) == (event['source'], event['id']) for old in events):
-        temp = '.mason-event-' + secrets.token_hex(16)
-        with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=log), 'w', encoding='utf-8') as file:
-            try:
-                json.dump(events + [event], file, indent=2)
-                file.write('\n')
-                file.flush()
-                os.fsync(file.fileno())
-                os.replace(temp, name, src_dir_fd=log, dst_dir_fd=log)
-                os.fsync(log)
-            finally:
-                try: os.unlink(temp, dir_fd=log)
-                except FileNotFoundError: pass
+elif mode == 'check-routine':
+    try: script = read(directory(root, 'routines'), args[0] + '.sh', 32768, 32768)
+    except (OSError, ValueError): script = None
+    if not script: print('__mason_routine_missing__'); sys.exit(0)
 else:
     profile_limit, discovery_max, header_max, skill_max = map(int, args)
     profile = read(root, 'profile.md', profile_limit, skip=True)
@@ -211,7 +187,7 @@ export function deviceMemory(env: ExecutionEnv, root: ".." | "agent") {
 						timeout: ms / 1000,
 						onOutput(text, _context, { stream }) {
 							if (stream === "stdout") output += text;
-							if (routine && output.length > 8192) {
+							if (routine && Buffer.byteLength(output) > 8192) {
 								tooLarge = true;
 								throw new Error("Routine output too large");
 							}
@@ -249,7 +225,10 @@ export function deviceMemory(env: ExecutionEnv, root: ".." | "agent") {
 	}
 	return {
 		root,
-		checkRoutine: (name: string, context: Context) => run("check-routine", context, name),
+		async checkRoutine(name: string, context: Context) {
+			if ((await run("check-routine", context, name)).trim() === ROUTINE_MISSING)
+				throw new Error("Routine script is missing");
+		},
 		async runRoutine(name: string, at: number, context: Context) {
 			const raw = (await run("routine", context, name, String(at))).trim();
 			if (raw === ROUTINE_MISSING) throw new RoutineFailure("missing", "Script is missing");
@@ -281,10 +260,6 @@ export function deviceMemory(env: ExecutionEnv, root: ".." | "agent") {
 			return index ? render(index, root) : undefined;
 		},
 		probe: (context: Context) => run("probe", context),
-		rules: async (context: Context): Promise<string> =>
-			JSON.parse(await run("rules", context, String(RULES_MAX_BYTES))),
-		project: (event: Receipt, context: Context) =>
-			run("project", context, `${today(new Date(event.at))}.events.json`, JSON.stringify(event)),
 	};
 }
 
