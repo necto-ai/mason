@@ -474,9 +474,11 @@ export class ProofService {
 			allowed("tests-docs")
 		) {
 			const previousClaims = this.#store.listClaims(previous!.id);
-			const related = previousClaims.some((claim) =>
-				(claim.scenario.affects ?? []).some((pattern) => files.some((file) => matchesPath(pattern, file.path))),
-			);
+			const related = previousClaims.some((claim) => {
+				const affects = claim.scenario.affects ?? [];
+				if (affects.length === 0) return true;
+				return affects.some((pattern) => files.some((file) => matchesPath(pattern, file.path)));
+			});
 			if (!related) return "tests/docs only after a passed run";
 		}
 		return undefined;
@@ -742,13 +744,11 @@ export class ProofService {
 			number: pr.number,
 			headSha: pr.headSha,
 			baseSha: pr.baseSha,
-			...(active?.status !== "running" && {
-				pendingSha: undefined,
-				pendingBaseSha: undefined,
-				pendingTriggerId: undefined,
-				pendingNotes: undefined,
-				pendingExplicit: false,
-			}),
+			pendingSha: undefined,
+			pendingBaseSha: undefined,
+			pendingTriggerId: undefined,
+			pendingNotes: undefined,
+			pendingExplicit: false,
 			updatedAt: now,
 		});
 		this.#enqueueOutbox(skipRun.id, skipRun.revision, body, verdict, previous !== undefined);
@@ -819,7 +819,7 @@ export class ProofService {
 			pendingNotes: undefined,
 			pendingExplicit: false,
 		};
-		if (pr.pendingSha && pr.pendingSha !== publishedHead) {
+		if (pr.pendingSha && pr.pendingSha !== publishedHead && pr.pendingSha === pr.headSha) {
 			const pendingRun = this.#newRun({
 				repo: pr.repo,
 				number: pr.number,
@@ -993,7 +993,18 @@ export class ProofService {
 		this.#enqueueOutbox(run.id, revision, body, verdict, false);
 	}
 
-	async flushOutbox(): Promise<void> {
+	#outboxFlush?: Promise<void>;
+
+	flushOutbox(): Promise<void> {
+		if (this.#outboxFlush) return this.#outboxFlush;
+		const running = this.#flushOutboxLoop().finally(() => {
+			if (this.#outboxFlush === running) this.#outboxFlush = undefined;
+		});
+		this.#outboxFlush = running;
+		return running;
+	}
+
+	async #flushOutboxLoop(): Promise<void> {
 		while (true) {
 			const rows = this.#store.pendingOutbox();
 			if (rows.length === 0) return;
@@ -1100,7 +1111,7 @@ export class ProofService {
 		if (!fresh || fresh.status !== "running" || fresh.fence !== fence) throw new StaleRunError();
 	}
 
-	async #execute(run: RunRecord, _workerId: string): Promise<RunOutcome> {
+	async #execute(run: RunRecord, workerId: string): Promise<RunOutcome> {
 		const fence = run.fence;
 		const hardAbort = new AbortController();
 		let hardTimedOut = false;
@@ -1114,6 +1125,16 @@ export class ProofService {
 			hardAbort.abort();
 		}, hardRemaining);
 		hardTimer.unref?.();
+		const heartbeatMs = Math.max(1000, Math.floor(this.#limits.leaseMs / 3));
+		const heartbeat = setInterval(() => {
+			const fresh = this.#store.getRun(run.id);
+			if (!fresh || fresh.status !== "running" || fresh.fence !== fence || fresh.leaseOwner !== workerId) {
+				clearInterval(heartbeat);
+				return;
+			}
+			this.#store.updateRun(run.id, { leaseExpires: this.#clock.now() + this.#limits.leaseMs });
+		}, heartbeatMs);
+		heartbeat.unref?.();
 		let pr = run.pr;
 		try {
 			if (!pr) {
@@ -1351,6 +1372,11 @@ export class ProofService {
 				};
 				claimsById.set(claim.id, updated);
 				this.#saveClaim(run.id, fence, updated, afterObs, artifactStore, secretValues, nowAfter);
+				const main = allClaims().find((claim) => claim.role === "main");
+				if (main && (main.state === "Matches" || main.state === "Differs")) {
+					this.#publishInProgress(run, fence, nowAfter);
+					await this.flushOutbox();
+				}
 			}
 			if (sandboxSession) {
 				const session = sandboxSession;
@@ -1379,6 +1405,7 @@ export class ProofService {
 			}
 		} finally {
 			clearTimeout(hardTimer);
+			clearInterval(heartbeat);
 			if (sandboxSession) await sandboxSession.dispose().catch(() => undefined);
 		}
 	}
@@ -1533,6 +1560,48 @@ export class ProofService {
 		});
 		this.#store.replaceClaims(runId, verifiedClaims);
 		this.#store.replaceFindings(runId, verifiedFindings);
+	}
+
+	#publishInProgress(run: RunRecord, fence: number, _now: number): void {
+		this.#store.transaction(() => {
+			this.#assertFence(run.id, fence);
+			const fresh = this.#store.getRun(run.id)!;
+			const dismissals = this.#store.listDismissals(fresh.repo, fresh.number);
+			const claims = effectiveClaims(this.#store.listClaims(run.id), dismissals);
+			const main = claims.find((claim) => claim.role === "main");
+			if (!main || (main.state !== "Matches" && main.state !== "Differs")) return;
+			const findings = effectiveFindings(this.#store.listFindings(run.id), dismissals);
+			const reportDismissed = dismissals.some((dismissal) => dismissal.target === "report");
+			const verdict = computeVerdict({
+				headSha: fresh.headSha,
+				claims,
+				findings,
+				reportDismissed,
+				endedReason: "run in progress",
+				concluded: false,
+			});
+			const body = renderReport({
+				repo: fresh.repo,
+				number: fresh.number,
+				title: fresh.pr?.title ?? `${fresh.repo}#${fresh.number}`,
+				headSha: fresh.headSha,
+				baseSha: fresh.baseSha,
+				verdict: verdict.state,
+				verdictReason: verdict.reason,
+				claims,
+				findings,
+				botName: this.#config.botName,
+				secretValues: allSecretValues(this.#config, fresh.repo),
+			});
+			const revision = fresh.revision + 1;
+			this.#store.updateRun(fresh.id, {
+				reportBody: body,
+				checkConclusion: verdict.conclusion,
+				checkSha: fresh.headSha,
+				revision,
+			});
+			this.#enqueueOutbox(fresh.id, revision, body, verdict, false);
+		});
 	}
 
 	async #finishAfterLoop(

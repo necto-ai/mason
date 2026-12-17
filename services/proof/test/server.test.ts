@@ -11,6 +11,16 @@ function sign(secret: string, raw: string): string {
 
 test("HTTP server verifies signed webhooks, runs the worker, and serves artifacts only with access-controlled links", async (t) => {
 	const f = await fixture(t);
+	await assert.rejects(
+		startProofServer({
+			service: f.service,
+			store: f.store,
+			artifactKey: f.config.artifactSigningKey,
+			webhookSecret: "",
+			port: 0,
+		}),
+		/webhook secret/,
+	);
 	const pr = makePr();
 	const secret = "webhook-shared-secret";
 	const server = await startProofServer({
@@ -61,7 +71,12 @@ test("HTTP server verifies signed webhooks, runs the worker, and serves artifact
 		assert.equal(result.accepted, true);
 
 		const deadline = Date.now() + 5000;
-		while (f.github.checksFor(REPO, pr.headSha).length === 0 && Date.now() < deadline) await delay(20);
+		while (
+			(f.github.checksFor(REPO, pr.headSha).at(-1)?.conclusion !== "success" ||
+				f.store.listRuns(REPO, 7).at(-1)?.status !== "published") &&
+			Date.now() < deadline
+		)
+			await delay(20);
 		assert.equal(f.github.checksFor(REPO, pr.headSha).length, 1);
 		assert.equal(f.github.checksFor(REPO, pr.headSha)[0]!.conclusion, "success");
 		assert.equal(f.github.commentsFor(REPO, 7).length, 1);
@@ -73,6 +88,8 @@ test("HTTP server verifies signed webhooks, runs the worker, and serves artifact
 		const good = await fetch(`${server.url}${artifactUrl.pathname}${artifactUrl.search}`);
 		assert.equal(good.status, 200);
 		assert.equal(good.headers.get("content-type"), "image/png");
+		assert.equal(good.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+		assert.equal(good.headers.get("x-content-type-options"), "nosniff");
 		assert.deepEqual(new Uint8Array(await good.arrayBuffer()), Uint8Array.from([1, 2, 3, 5]));
 		const badToken = await fetch(`${server.url}${artifactUrl.pathname}?token=${"0".repeat(64)}`);
 		assert.equal(badToken.status, 404);

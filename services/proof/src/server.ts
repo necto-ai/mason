@@ -7,7 +7,7 @@ export interface ProofServerOptions {
 	readonly service: ProofService;
 	readonly store: ProofStore;
 	readonly artifactKey: string;
-	readonly webhookSecret?: string;
+	readonly webhookSecret: string;
 	readonly host?: string;
 	readonly port?: number;
 	readonly workerId?: string;
@@ -22,12 +22,19 @@ export interface ProofServer {
 
 const MAX_WEBHOOK_BYTES = 5 * 1024 * 1024;
 
-function send(response: ServerResponse, status: number, body: string | Uint8Array, type = "application/json"): void {
+function send(
+	response: ServerResponse,
+	status: number,
+	body: string | Uint8Array,
+	type = "application/json",
+	extra: Record<string, string> = {},
+): void {
 	response.writeHead(status, {
 		"content-type": type,
 		"content-length": typeof body === "string" ? Buffer.byteLength(body) : body.byteLength,
 		"cache-control": "no-store",
 		"x-content-type-options": "nosniff",
+		...extra,
 	});
 	response.end(body);
 }
@@ -46,6 +53,8 @@ async function readBody(request: IncomingMessage, limit: number): Promise<Buffer
 
 /** HTTP surface for the host service: signed GitHub webhooks, host artifact links, health and worker loop. */
 export async function startProofServer(options: ProofServerOptions): Promise<ProofServer> {
+	if (typeof options.webhookSecret !== "string" || options.webhookSecret.length === 0)
+		throw new TypeError("Proof server requires a non-empty GitHub webhook secret");
 	const log = options.log ?? (() => {});
 	const interval = options.workerIntervalMs ?? 2_000;
 	let closed = false;
@@ -116,8 +125,12 @@ export async function startProofServer(options: ProofServerOptions): Promise<Pro
 					send(response, 404, JSON.stringify({ error: "not found" }));
 					return;
 				}
-				if (artifact.bytes) send(response, 200, artifact.bytes, artifact.ref.mime);
-				else if (artifact.text !== undefined) send(response, 200, artifact.text, artifact.ref.mime);
+				const safeHeaders = {
+					"content-security-policy": "default-src 'none'; sandbox",
+					"content-disposition": "inline",
+				};
+				if (artifact.bytes) send(response, 200, artifact.bytes, artifact.ref.mime, safeHeaders);
+				else if (artifact.text !== undefined) send(response, 200, artifact.text, artifact.ref.mime, safeHeaders);
 				else send(response, 404, JSON.stringify({ error: "not found" }));
 				return;
 			}

@@ -45,14 +45,7 @@ export class ArtifactStore {
 
 	put(artifact: SandboxArtifact, now: number): ArtifactRef {
 		const mime =
-			artifact.mime ??
-			(artifact.kind === "screenshot"
-				? "image/png"
-				: artifact.kind === "video"
-					? "video/webm"
-					: artifact.kind === "text"
-						? "text/plain"
-						: "text/plain");
+			artifact.kind === "screenshot" ? "image/png" : artifact.kind === "video" ? "video/webm" : "text/plain";
 		let bytes = artifact.bytes;
 		let text = artifact.text;
 		if (text !== undefined) text = maskSecrets(text, this.#secrets);
