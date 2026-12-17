@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { type ExecutionEnv, ExecutionError } from "@earendil-works/pi-durable/env";
 import { createAgent, type FauxStep } from "../index.ts";
-import { localDevice } from "../src/device.ts";
-import { deviceMemory, RoutineFailure } from "../src/memory.ts";
+import { localDevice } from "../src/device/device.ts";
+import { deviceMemory, RoutineFailure } from "../src/prompt/memory.ts";
 import { type ChatRequest, chatFixture, reply, systemPrompt } from "./chat-fixture.ts";
 import { bash } from "./codemode.ts";
 

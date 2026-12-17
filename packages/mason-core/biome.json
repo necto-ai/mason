@@ -53,7 +53,8 @@
 									"process": "Read environment configuration in the host."
 								},
 								"patterns": [
-									{ "group": ["**/settings.ts"], "message": "Pass startup configuration in from the host." }
+									{ "group": ["**/settings.ts"], "message": "Pass startup configuration in from the host." },
+									{ "group": ["**/index.ts"], "message": "Import the public entry point from the host." }
 								]
 							}
 						}

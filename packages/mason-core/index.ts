@@ -15,17 +15,13 @@ import {
 	MemoryStorage,
 	type Submission,
 	type TaskId,
-	type ToolRegistration,
 	type UsageState,
 	type WatchHandle,
 } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device.ts";
-import { type MasonExtension, sourceName, startEvents } from "./src/events.ts";
-import { compactionFlush } from "./src/flush.ts";
-import { defaultHome, ensureHome, home as homePaths } from "./src/home.ts";
-import { deviceMemory } from "./src/memory.ts";
+import { conversationExtensions, createConversationSetup, declaresSoleModelTool } from "./src/agent/setup.ts";
+import { defaultHome, ensureHome, home as homePaths } from "./src/config/home.ts";
 import {
 	connectModels,
 	ensureCatalog,
@@ -33,11 +29,15 @@ import {
 	fauxModels,
 	type ModelSettings,
 	modelSettings,
-} from "./src/models.ts";
-import { DEFAULT_SOUL, promptExtension } from "./src/prompt.ts";
-import { createRoutines } from "./src/routines.ts";
-import { extensionFiles } from "./src/settings.ts";
-import { deviceTools, type McpTools, mcpExtension } from "./src/tools.ts";
+} from "./src/config/models.ts";
+import { extensionFiles } from "./src/config/settings.ts";
+import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device/device.ts";
+import { type MasonExtension, sourceName, startEvents } from "./src/proactive/events.ts";
+import { createRoutines } from "./src/proactive/routines.ts";
+import { compactionFlush } from "./src/prompt/flush.ts";
+import { deviceMemory } from "./src/prompt/memory.ts";
+import { DEFAULT_SOUL, promptExtension } from "./src/prompt/prompt.ts";
+import { deviceTools, type McpTools, mcpExtension } from "./src/tools/tools.ts";
 
 export type { Context } from "@earendil-works/chord/context";
 export type {
@@ -54,11 +54,11 @@ export type {
 	WatchHandle,
 } from "@earendil-works/pi-durable";
 export { AssistantEntry, ResetEntry, SystemEntry, ToolResultEntry, UserEntry } from "@earendil-works/pi-durable";
-export type { SshDeviceOptions } from "./src/device.ts";
-export type { MasonExtension, ServiceEvent } from "./src/events.ts";
-export { serveMason } from "./src/mcp.ts";
-export type { FauxStep, ModelSettings } from "./src/models.ts";
-export { loadHomeConfig } from "./src/settings.ts";
+export type { FauxStep, ModelSettings } from "./src/config/models.ts";
+export { loadHomeConfig } from "./src/config/settings.ts";
+export type { SshDeviceOptions } from "./src/device/device.ts";
+export type { MasonExtension, ServiceEvent } from "./src/proactive/events.ts";
+export { serveMason } from "./src/tools/mcp.ts";
 
 export interface AgentOptions {
 	readonly home?: string;
@@ -99,21 +99,8 @@ export interface Agent {
 	close(context?: Context): Promise<void>;
 }
 
-function canBeCalledFromTools(tool: ToolRegistration) {
-	return tool.callers === undefined || tool.callers.includes("tools");
-}
-
-function declaresSoleModelTool(extension: MasonExtension) {
-	const tools = extension.tools ?? [];
-	const [tool] = tools;
-	return (
-		tools.length === 1 &&
-		tool !== undefined &&
-		!canBeCalledFromTools(tool) &&
-		tool.replay === "safe" &&
-		tool.name.replaceAll("_", "-") === extension.name
-	);
-}
+const CODEMODE_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
+const DEFAULT_ENTRIES_LIMIT = 50;
 
 export async function createAgent(options: AgentOptions = {}): Promise<{ agent: Agent; settings: ModelSettings }> {
 	const settings = modelSettings(options.model);
@@ -143,9 +130,11 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	if (options.instructions !== undefined && typeof options.instructions !== "string")
 		throw new TypeError("instructions must be a string");
 	const flush = compactionFlush({ memory, models, ref, runtime });
+	const keepsLoadedTools = options.extensions?.some(declaresSoleModelTool) ?? false;
+	const setup = createConversationSetup(ref, device.env.cwd, settings.thinking, keepsLoadedTools);
 	const mcpClients = { ...options.mcp };
 	const mcp = await mcpExtension(mcpClients);
-	const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
+	const sandbox = new CodemodeSandbox({ memoryLimitBytes: CODEMODE_MEMORY_LIMIT_BYTES });
 	const codemode = createCodemodeExtension({
 		sandbox,
 		models: false,
@@ -153,18 +142,12 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			.sort()
 			.map((name) => ({ name: `mcp__${name}`, prefix: `mcp__${name}__` })),
 	});
-	const keepsLoadedTools = options.extensions?.some(declaresSoleModelTool) ?? false;
 	const extensions = [
 		codemode,
 		deviceTools,
 		mcp,
 		...(routineExtension ? [routineExtension] : []),
-		...(options.extensions ?? []).map((extension) => ({
-			...extension,
-			tools: extension.tools?.map((tool) =>
-				declaresSoleModelTool(extension) ? tool : { ...tool, deferred: true as const },
-			),
-		})),
+		...conversationExtensions(options.extensions ?? []),
 		promptExtension(paths, {
 			memory,
 			root: () => root,
@@ -219,10 +202,8 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		BACKGROUND_CONTEXT,
 	);
 
-	const agentConfig = { model: ref, cwd: device.env.cwd, thinkingLevel: settings.thinking };
-	const rootAgent = keepsLoadedTools ? agentConfig : { ...agentConfig, modelTools: null };
-	const root = await harness.root(BACKGROUND_CONTEXT, { agent: rootAgent });
-	await root.commit((tx) => configure(tx, root.id, rootAgent), BACKGROUND_CONTEXT);
+	const root = await harness.root(BACKGROUND_CONTEXT, { agent: setup() });
+	await root.commit((tx) => configure(tx, root.id, setup()), BACKGROUND_CONTEXT);
 	harness.resume();
 	const services = await startEvents(harness, root, sources);
 	const agent: Agent = {
@@ -234,7 +215,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			if (mode !== "followUp" && mode !== "steer") throw new TypeError("Expected submission mode followUp or steer");
 			return root.submit({ type: "input", content: text, requestId: randomUUID(), whenBusy: mode }, context);
 		},
-		async entries(limit = 50, context = BACKGROUND_CONTEXT) {
+		async entries(limit = DEFAULT_ENTRIES_LIMIT, context = BACKGROUND_CONTEXT) {
 			return (await root.entries({ order: "ascending" }, limit, undefined, context)).items;
 		},
 		compact(context = BACKGROUND_CONTEXT) {

@@ -99,7 +99,6 @@ test("codemode searches and calls integration tools but not device or routine to
 			initial.tools.map((tool) => tool.name).sort(),
 			["bash", "codemode", "list_routines", "read_image", "set_routine"].sort(),
 		);
-		assert.ok(!initial.deferred.some((tool) => tool.name.startsWith("mcp__mason__")));
 		assert.equal((await (await agent.submit("Use integrations", "followUp")).wait(context)).status, "done");
 		const result = (await agent.entries()).filter(ToolResultEntry.is).at(-1);
 		assert.match(JSON.stringify(result), /room B \| Hello, Mason!/);

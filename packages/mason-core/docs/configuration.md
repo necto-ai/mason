@@ -120,14 +120,6 @@ deferred, and the model finds them with `searchTools()` inside a codemode script
 `await tools.<name>(args)`, without loading them into its declared list. Device and routine tools are not part of the
 codemode catalog. See [tool discovery](extensions-and-tools.md#tool-discovery).
 
-**Upgrading from v0.2:** remove `tools.maxDeclared` (including the `tools` block in settings) and `visibleTools`.
-The old context-limit, automatic dream and manual dream settings are gone: compaction now uses pi-durable's normal
-policy, and memory upkeep is an ordinary routine plus skill (see
-[Compaction, flush and dream routines](#compaction-flush-and-dream-routines)). Finish active work before upgrading.
-Existing stored records are left untouched. Local files stay in place. For SSH, mount the existing `agent/` as
-described above, or copy its memory files to an empty device `agent/` once and verify them before retiring the old
-copy. Do not copy credentials or host state.
-
 ## SSH execution device
 
 Set `ssh` in `createAgent` to run shell and workspace operations on another device. The host still runs Mason, its

@@ -2,10 +2,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { type Conversation, defineDoc, defineTool } from "@earendil-works/pi-durable";
 import { compile, int, obj, str } from "@earendil-works/pi-schema";
+import { type DeviceMemory, RoutineFailure } from "../prompt/memory.ts";
 import type { MasonExtension, ServiceEvent, Source } from "./events.ts";
-import { type DeviceMemory, RoutineFailure } from "./memory.ts";
 
 type Routine = { name: string; everySeconds: number; next: number };
+const MS_PER_SECOND = 1_000;
+const DAY_MS = 24 * 60 * 60 * MS_PER_SECOND;
+const MAX_ROUTINE_SECONDS = 365 * 24 * 60 * 60;
+const MAX_ROUTINES = 32;
+const FAILURE_BACKOFF_SECONDS = 60;
 const Schedule = defineDoc<{ items: Routine[] }>({
 	kind: "mason.routines",
 	scope: "session",
@@ -15,7 +20,7 @@ const Schedule = defineDoc<{ items: Routine[] }>({
 });
 const setSchema = obj({
 	name: str({ pattern: "^[a-z0-9][a-z0-9_-]{0,47}$" }),
-	everySeconds: int({ minimum: 0, maximum: 31_536_000 }),
+	everySeconds: int({ minimum: 0, maximum: MAX_ROUTINE_SECONDS }),
 });
 const validSchedule = compile(setSchema).check;
 
@@ -50,7 +55,7 @@ export function createRoutines(root: () => Conversation, memory: DeviceMemory): 
 				const doc = await tx.doc(Schedule);
 				doc.items = doc.items.filter((routine) => routine.name !== args.name);
 				if (args.everySeconds) {
-					if (doc.items.length >= 32) throw new Error("At most 32 routines");
+					if (doc.items.length >= MAX_ROUTINES) throw new Error(`At most ${MAX_ROUTINES} routines`);
 					doc.items.push({ name: args.name, everySeconds: args.everySeconds, next: Date.now() });
 				}
 				return JSON.stringify(doc.items);
@@ -69,11 +74,11 @@ export function createRoutines(root: () => Conversation, memory: DeviceMemory): 
 					async (tx) => (await tx.doc(Schedule)).items.map((r) => ({ ...r })).sort((a, b) => a.next - b.next)[0],
 					context,
 				);
-				const wait = due ? due.next - Date.now() : 86_400_000;
+				const wait = due ? due.next - Date.now() : DAY_MS;
 				if (!due || wait > 0) {
 					await Promise.race([
 						changed,
-						delay(Math.min(wait, 86_400_000), undefined, { signal }).catch(() => undefined),
+						delay(Math.min(wait, DAY_MS), undefined, { signal }).catch(() => undefined),
 					]);
 					continue;
 				}
@@ -96,7 +101,9 @@ export function createRoutines(root: () => Conversation, memory: DeviceMemory): 
 				} else if (outcome) await emit({ ...outcome, id: `${due.name}:${outcome.id}` });
 				await root().commit(async (tx) => {
 					const item = (await tx.doc(Schedule)).items.find((r) => r.name === due.name && r.next === due.next);
-					if (item) item.next = Date.now() + 1000 * Math.max(item.everySeconds, failed ? 60 : 1);
+					if (item)
+						item.next =
+							Date.now() + MS_PER_SECOND * Math.max(item.everySeconds, failed ? FAILURE_BACKOFF_SECONDS : 1);
 				}, context);
 			}
 		},

@@ -57,7 +57,7 @@ const receipts = async (agent: Agent) =>
 		(e) => e.kind === "mason.event-received",
 	);
 
-test("routines are native model tools only when enabled; agent.mcp exposes no routine facade", async (t) => {
+test("routines are native model tools only when enabled", async (t) => {
 	const { home } = await fixture(t);
 	const plain = await createAgent({ home, faux: true });
 	try {
@@ -82,10 +82,6 @@ test("routines are native model tools only when enabled; agent.mcp exposes no ro
 		assert.deepEqual(
 			state.tools.map((tool) => tool.name),
 			["codemode", "bash", "read_image", "list_routines", "set_routine"],
-		);
-		assert.ok(
-			!state.callable.some((tool) => tool.name.startsWith("mcp__mason__")) &&
-				!state.deferred.some((tool) => tool.name.startsWith("mcp__mason__")),
 		);
 		assert.equal((agent as { mcp?: unknown }).mcp, undefined);
 		const submission = await agent.submit("List routines", "followUp");

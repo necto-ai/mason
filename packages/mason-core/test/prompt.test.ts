@@ -6,9 +6,9 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { defineExtension, type HookApi, SystemEntry } from "@earendil-works/pi-durable";
 import { createAgent, type EntryRecord, type MasonExtension } from "../index.ts";
-import { home as homePaths } from "../src/home.ts";
-import type { DeviceMemory } from "../src/memory.ts";
-import { buildPrompt, promptExtension } from "../src/prompt.ts";
+import { home as homePaths } from "../src/config/home.ts";
+import type { DeviceMemory } from "../src/prompt/memory.ts";
+import { buildPrompt, promptExtension } from "../src/prompt/prompt.ts";
 import { type ChatRequest, chatFixture, reply, systemPrompt } from "./chat-fixture.ts";
 
 test("buildPrompt snapshots the fixed blocks and capability tool map", () => {

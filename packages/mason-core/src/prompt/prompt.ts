@@ -1,5 +1,5 @@
 import { type Conversation, defineExtension, GenerationTask, hook, LiveDoc } from "@earendil-works/pi-durable";
-import { type Home, readHouseFile } from "./home.ts";
+import { type Home, readHouseFile } from "../config/home.ts";
 import type { DeviceMemory } from "./memory.ts";
 
 export const DEFAULT_SOUL = `You are mason: an assistant that runs continuously on one machine and works for one person.`;
