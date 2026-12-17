@@ -95,12 +95,6 @@ A fresh conversation declares only `codemode`. Bash, image reads, MCP servers, d
 `read_image` returns a JPEG, PNG, GIF or WebP attachment on the same device, never text. See
 [tool discovery](extensions-and-tools.md#tool-discovery) for external MCP servers and device routines.
 
-**Upgrading from v0.2:** remove `tools.maxDeclared` (including the `tools` block in settings) and `visibleTools`.
-Replace `agent.revise()`, `revise`, and `revisionMaxTurns` with `agent.dream()`, `dreaming`, and `dreamMaxTurns`.
-Finish active work before upgrading. Existing completed revisions still count as memory checkpoints. Local files
-stay in place. For SSH, mount the existing `agent/` as described above, or copy its memory files to an empty
-device `agent/` once and verify them before retiring the old copy. Do not copy credentials or host state.
-
 ### Foreground delegation
 
 `delegate` is deferred like other tools: find it with `searchTools()` and call it from a codemode script. It runs

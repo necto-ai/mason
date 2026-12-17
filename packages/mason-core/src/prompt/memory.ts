@@ -1,7 +1,8 @@
 import { type Context, withAbortSignal } from "@earendil-works/chord/context";
 import { parseFrontmatter, type SkillFrontmatter } from "@earendil-works/pi-coding-agent";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { type Receipt, type ServiceEvent, validateEvent } from "./events.ts";
+import { type Receipt, type ServiceEvent, validateEvent } from "../proactive/events.ts";
+import { MEMORY_DEVICE_SCRIPT } from "./memory-device.ts";
 
 export const EVENT_FILTER_PROMPT = "event-filter.txt";
 export const RULES_MAX_BYTES = 32 * 1024;
@@ -12,109 +13,12 @@ const DISCOVERY_MAX = 128;
 const HEADER_MAX_BYTES = 8_192;
 const IO_MS = 2_000;
 const ROUTINE_TIMEOUT_MS = 30_000;
+const ROUTINE_OUTPUT_MAX_BYTES = 8_192;
 const ROUTINE_MISSING = "__mason_routine_missing__";
-
-// One round trip over Pi. Pin each directory and reject symlinks, special files, and hard links.
-// This constrains Mason's own I/O, not the agent's general-purpose workspace tools.
-const deviceIO = String.raw`
-import errno, itertools, json, os, re, secrets, stat, sys
-mode, path, *args = sys.argv[1:]
-
-def directory(parent, name, create=False):
-    if create:
-        try:
-            os.mkdir(name, 0o700, dir_fd=parent)
-            os.fsync(parent)
-        except FileExistsError: pass
-    return os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-
-def read(parent, name, limit, cap=None, skip=False):
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-    except FileNotFoundError:
-        return None
-    except OSError as e:
-        if skip and e.errno in (errno.ELOOP, errno.EACCES): return None
-        raise
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or (cap is not None and info.st_size > cap):
-            if skip: return None
-            raise ValueError('unsafe or oversized file')
-        with os.fdopen(fd, 'rb', buffering=0, closefd=False) as file:
-            data = file.read(limit)
-        # Never pass a partial UTF-8 codepoint in a bounded profile or frontmatter read.
-        try: text = data.decode('utf-8-sig' if skip else 'utf-8')
-        except UnicodeDecodeError as e:
-            if not skip: raise
-            if e.reason != 'unexpected end of data' or len(data) != limit: return None
-            text = data[:e.start].decode('utf-8')
-        return text, info.st_mtime_ns
-    finally: os.close(fd)
-
-try:
-    root = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
-except FileNotFoundError:
-    if mode == 'prompt': print('null'); sys.exit(0)
-    raise
-if mode == 'probe': sys.exit(0)
-if mode in ('routine', 'check-routine'):
-    name = args[0]
-    script = read(directory(root, 'routines'), name + '.sh', 32768, 32768)
-    if not script:
-        if mode == 'routine': print('__mason_routine_missing__'); sys.exit(0)
-        raise ValueError('missing routine')
-    if mode == 'check-routine': sys.exit(0)
-    os.execlp('bash', 'bash', '-c', script[0], name, args[1])
-if mode == 'rules':
-    limit = int(args[0])
-    item = read(root, 'event-filter.txt', limit + 1, limit)
-    if item is None or len(item[0].encode('utf-8')) > limit: raise ValueError('missing or oversized rules')
-    print(json.dumps(item[0]))
-elif mode == 'project':
-    name, raw = args
-    event = json.loads(raw)
-    log = directory(root, 'log', True)
-    item = read(log, name, 16*1024*1024, 16*1024*1024)
-    events = json.loads(item[0]) if item is not None else []
-    if not any((old['source'], old['id']) == (event['source'], event['id']) for old in events):
-        temp = '.mason-event-' + secrets.token_hex(16)
-        with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=log), 'w', encoding='utf-8') as file:
-            try:
-                json.dump(events + [event], file, indent=2)
-                file.write('\n')
-                file.flush()
-                os.fsync(file.fileno())
-                os.replace(temp, name, src_dir_fd=log, dst_dir_fd=log)
-                os.fsync(log)
-            finally:
-                try: os.unlink(temp, dir_fd=log)
-                except FileNotFoundError: pass
-else:
-    profile_limit, discovery_max, header_max, skill_max = map(int, args)
-    profile = read(root, 'profile.md', profile_limit, skip=True)
-    try: skills = directory(root, 'skills')
-    except OSError as e:
-        if e.errno not in (errno.ENOENT, errno.ELOOP, errno.ENOTDIR, errno.EACCES): raise
-        skills = None
-    found = []
-    if skills is not None:
-        with os.scandir(skills) as entries:
-            for entry in itertools.islice(entries, discovery_max):
-                name = entry.name
-                if not re.fullmatch('[a-z0-9]+(?:-[a-z0-9]+)*', name) or len(name) > 64: continue
-                try: child = directory(skills, name)
-                except OSError as e:
-                    if e.errno in (errno.ENOENT, errno.ELOOP, errno.ENOTDIR, errno.EACCES): continue
-                    raise
-                try: item = read(child, 'SKILL.md', header_max, skill_max, skip=True)
-                finally: os.close(child)
-                if item is None: continue
-                raw = item[0].replace('\r\n', '\n').replace('\r', '\n')
-                header = re.match(r'^---\n.*?\n---[ \t]*(?:\n|\Z)', raw, re.S)
-                if header: found.append([name, header.group(0), item[1]])
-    print(json.dumps(dict(profile=profile[0] if profile else None, skills=found)))
-`;
+const PROFILE_READ_CHARS = 4 * PROFILE_MAX_CHARS;
+const SKILL_DESCRIPTION_MAX_CHARS = 1_024;
+const SKILLS_SHOWN_MAX = 30;
+const MEMORY_OUTPUT_MAX_CHARS = 6 * (DISCOVERY_MAX * (HEADER_MAX_BYTES + 128) + PROFILE_READ_CHARS);
 
 export function today(now = new Date()): string {
 	return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -148,7 +52,7 @@ Read the relevant dated log on demand: ${root}/log/<YYYY-MM-DD>.md (today: ${tod
 					frontmatter["disable-model-invocation"] === true ||
 					declared !== name ||
 					!description ||
-					description.length > 1024 ||
+					description.length > SKILL_DESCRIPTION_MAX_CHARS ||
 					/[\p{Cc}\p{Cf}]/u.test(description)
 				)
 					return [];
@@ -165,7 +69,7 @@ Read the relevant dated log on demand: ${root}/log/<YYYY-MM-DD>.md (today: ${tod
 			"<available_skills>",
 			"</available_skills>",
 		];
-		for (const pointer of pointers.slice(0, 30)) {
+		for (const pointer of pointers.slice(0, SKILLS_SHOWN_MAX)) {
 			if (["<memory>", ...blocks, ...lines, pointer, "</memory>"].join("\n").length > SECTION_MAX_CHARS - 4)
 				continue;
 			lines.splice(lines.length - 1, 0, pointer);
@@ -189,6 +93,9 @@ export class RoutineFailure extends Error {
 	}
 }
 
+const routineTooLarge = () =>
+	new RoutineFailure("invalid-output", `Printed more than ${ROUTINE_OUTPUT_MAX_BYTES} bytes of output`);
+
 export function deviceMemory(env: ExecutionEnv, root: ".." | "agent") {
 	async function run(mode: string, context: Context, ...args: string[]) {
 		// A daemon handshake can outlast Pi's command timeout. Race the whole operation, not just remote execution.
@@ -206,17 +113,16 @@ export function deviceMemory(env: ExecutionEnv, root: ".." | "agent") {
 			const result = await Promise.race([
 				deadline.promise,
 				env.exec(
-					["python3", "-I", "-c", deviceIO, mode, root, ...args],
+					["python3", "-I", "-c", MEMORY_DEVICE_SCRIPT, mode, root, ...args],
 					{
 						timeout: ms / 1000,
 						onOutput(text, _context, { stream }) {
 							if (stream === "stdout") output += text;
-							if (routine && output.length > 8192) {
+							if (routine && output.length > ROUTINE_OUTPUT_MAX_BYTES) {
 								tooLarge = true;
 								throw new Error("Routine output too large");
 							}
-							if (output.length > 6 * (DISCOVERY_MAX * (HEADER_MAX_BYTES + 128) + 4 * PROFILE_MAX_CHARS))
-								throw new Error("memory output exceeded its limit");
+							if (output.length > MEMORY_OUTPUT_MAX_CHARS) throw new Error("memory output exceeded its limit");
 						},
 					},
 					withAbortSignal(signal, context),
@@ -224,24 +130,26 @@ export function deviceMemory(env: ExecutionEnv, root: ".." | "agent") {
 			]);
 			if (!result.ok) {
 				if (!routine) throw new Error(`device memory unavailable (${result.error.code})`);
-				if (tooLarge) throw new RoutineFailure("invalid-output", "Printed more than 8192 bytes of output");
+				if (tooLarge) throw routineTooLarge();
 				if (timeout.aborted || result.error.code === "timeout")
-					throw new RoutineFailure("timeout", "Timed out after 30 seconds");
+					throw new RoutineFailure("timeout", `Timed out after ${ROUTINE_TIMEOUT_MS / 1000} seconds`);
 				if (context.abortSignal?.aborted) throw result.error;
 				throw new RoutineFailure("unavailable", "Could not run the script");
 			}
 			if (result.value.exitCode !== 0) {
 				if (!routine)
 					throw new Error("device memory unavailable (cannot inspect the path; check permissions and python3)");
-				if (tooLarge) throw new RoutineFailure("invalid-output", "Printed more than 8192 bytes of output");
+				if (tooLarge) throw routineTooLarge();
 				throw new RoutineFailure("exit", `Exited with status ${result.value.exitCode}`);
 			}
 			return output;
 		} catch (error) {
 			if (!routine || error instanceof RoutineFailure) throw error;
 			if (context.abortSignal?.aborted) throw error;
-			if (tooLarge) throw new RoutineFailure("invalid-output", "Printed more than 8192 bytes of output");
-			if (timeout.aborted) throw new RoutineFailure("timeout", "Timed out after 30 seconds");
+			if (tooLarge)
+				throw new RoutineFailure("invalid-output", `Printed more than ${ROUTINE_OUTPUT_MAX_BYTES} bytes of output`);
+			if (timeout.aborted)
+				throw new RoutineFailure("timeout", `Timed out after ${ROUTINE_TIMEOUT_MS / 1000} seconds`);
 			throw new RoutineFailure("unavailable", "Could not run the script");
 		} finally {
 			signal.removeEventListener("abort", onAbort);
@@ -272,7 +180,7 @@ export function deviceMemory(env: ExecutionEnv, root: ".." | "agent") {
 				await run(
 					"prompt",
 					context,
-					String(4 * PROFILE_MAX_CHARS),
+					String(PROFILE_READ_CHARS),
 					String(DISCOVERY_MAX),
 					String(HEADER_MAX_BYTES),
 					String(SKILL_MAX_BYTES),

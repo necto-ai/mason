@@ -1,15 +1,17 @@
 import { BACKGROUND_CONTEXT as background, withAbortSignal } from "@earendil-works/chord/context";
 import type * as Pi from "@earendil-works/pi-durable";
 import { defineDoc, defineEntry } from "@earendil-works/pi-durable";
+import type { DeviceMemory } from "../prompt/memory.ts";
 import type { EventFilter } from "./event-filter.ts";
-import type { DeviceMemory } from "./memory.ts";
 
 export type ServiceEvent = { readonly id: string; readonly kind: string; readonly summary: string };
 export type Receipt = ServiceEvent & { readonly source: string; readonly at: number };
 export const sourceName = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const EVENT_JOURNAL_PAGE_SIZE = 17;
+const EVENT_FIELD_MAX_CHARS = [256, 64, 1024] as const;
 
 export function validateEvent({ id, kind, summary }: ServiceEvent) {
-	if ([id, kind, summary].some((s, i) => typeof s !== "string" || !s.trim() || s.length > [256, 64, 1024][i]!))
+	if ([id, kind, summary].some((s, i) => typeof s !== "string" || !s.trim() || s.length > EVENT_FIELD_MAX_CHARS[i]!))
 		throw new TypeError("Invalid service event");
 }
 
@@ -50,7 +52,12 @@ export async function startEvents(
 	const worker = (async () => {
 		while (!signal.aborted) {
 			const changed = wake.promise;
-			const page = await journal.entries({ order: "ascending", minEntryId: through }, 17, undefined, context);
+			const page = await journal.entries(
+				{ order: "ascending", minEntryId: through },
+				EVENT_JOURNAL_PAGE_SIZE,
+				undefined,
+				context,
+			);
 			const receipts = page.items.flatMap((e) =>
 				e.id !== through && Receipt.is(e) && e.data ? [{ id: e.id, event: e.data }] : [],
 			);

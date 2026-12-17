@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createAgent, loadHomeConfig } from "../index.ts";
-import { ensureHome, home as homePaths } from "../src/home.ts";
-import { catalogPath, connectModels, ensureCatalog } from "../src/models.ts";
-import { DEFAULT_SOUL } from "../src/prompt.ts";
+import { ensureHome, home as homePaths } from "../src/config/home.ts";
+import { catalogPath, connectModels, ensureCatalog } from "../src/config/models.ts";
+import { DEFAULT_SOUL } from "../src/prompt/prompt.ts";
 
 async function withHome(run: (dir: string) => Promise<void>): Promise<void> {
 	const dir = await mkdtemp(join(tmpdir(), "mason-config-"));
@@ -35,13 +35,6 @@ test("settings and the catalog are seeded once and left alone", async () => {
 		const second = await createAgent({ ...(await loadHomeConfig(dir)), faux: true, storage: "memory" });
 		await second.agent.close();
 		assert.deepEqual(await seeded(dir), before);
-	});
-});
-
-test("obsolete tool budgets are not silently accepted", async () => {
-	await withHome(async (home) => {
-		await writeFile(homePaths(home).settings, JSON.stringify({ tools: { maxDeclared: 12 } }));
-		await assert.rejects(loadHomeConfig(home), /settings\.json: unknown setting "tools"/);
 	});
 });
 

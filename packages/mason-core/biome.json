@@ -48,12 +48,12 @@
 							"level": "error",
 							"options": {
 								"paths": {
-									"../index.ts": "Pass startup configuration in from the host.",
 									"node:process": "Read environment configuration in the host.",
 									"process": "Read environment configuration in the host."
 								},
 								"patterns": [
-									{ "group": ["**/settings.ts"], "message": "Pass startup configuration in from the host." }
+									{ "group": ["**/settings.ts"], "message": "Pass startup configuration in from the host." },
+									{ "group": ["**/index.ts"], "message": "Import the public entry point from the host." }
 								]
 							}
 						}

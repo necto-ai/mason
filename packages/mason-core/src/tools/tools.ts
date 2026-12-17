@@ -26,6 +26,8 @@ export const deviceTools = defineExtension({
 
 export type McpTools = Pick<McpClient, "listTools" | "callTool">;
 
+const MCP_SERVERS_SHOWN = 8;
+
 export async function mcpExtension(servers: Readonly<Record<string, McpTools>>) {
 	const names = Object.keys(servers).sort();
 	const tools: ToolRegistration[] = [];
@@ -53,8 +55,7 @@ export async function mcpExtension(servers: Readonly<Record<string, McpTools>>) 
 			});
 		}
 	}
-	const limit = 8;
-	const shown = names.slice(0, limit).map((name) => {
+	const shown = names.slice(0, MCP_SERVERS_SHOWN).map((name) => {
 		if (name !== "mason") return name;
 		const capabilities = [];
 		if (seen.has("mcp__mason__set_routine")) capabilities.push("routines");
@@ -62,7 +63,7 @@ export async function mcpExtension(servers: Readonly<Record<string, McpTools>>) 
 		return `mason (${capabilities.join(", ")})`;
 	});
 	const serversLine = names.length
-		? `Connected MCP servers: ${shown.join(", ")}${names.length > limit ? ` and ${names.length - limit} more` : ""}.`
+		? `Connected MCP servers: ${shown.join(", ")}${names.length > MCP_SERVERS_SHOWN ? ` and ${names.length - MCP_SERVERS_SHOWN} more` : ""}.`
 		: "";
 	return defineExtension({
 		name: "mcp",

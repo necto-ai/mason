@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { render, today } from "../src/memory.ts";
+import { render, today } from "../src/prompt/memory.ts";
 
 test("the prompt budget counts only agent-visible skills, newest first, with no dangling entries", () => {
 	const skills: [string, string, number][] = Array.from({ length: 35 }, (_, i) => [

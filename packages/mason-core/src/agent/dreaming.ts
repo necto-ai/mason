@@ -6,7 +6,6 @@ import {
 	type ConversationHandle,
 	type ConversationId,
 	type Cursor,
-	configure,
 	defineDoc,
 	defineEntry,
 	defineExtension,
@@ -23,13 +22,16 @@ import {
 	ToolResultEntry,
 	type Tx,
 } from "@earendil-works/pi-durable";
-import type { DeviceMemory } from "./memory.ts";
-import { MissedMemory } from "./prompt.ts";
+import type { DeviceMemory } from "../prompt/memory.ts";
+import { MissedMemory } from "../prompt/prompt.ts";
+import { type ConversationSetup, createChildConversation } from "./setup.ts";
 
 // Keep the v0.2 entry kind readable and treat completed revisions as evidence checkpoints.
 const RevisionEntry = defineEntry<{ outcome: string }>("mason.revision");
 type DreamResult = { taskId: TaskId; outcome: "dreamed" | "skipped" | "failed"; reason?: string };
 const DreamEntry = defineEntry<DreamResult & { conversationId?: ConversationId }>("mason.dream");
+const DEFAULT_DREAM_TURNS = 20;
+const DREAM_TIMEOUT_MS = 90_000;
 
 // Pi mounts a fixed set of documents. Keep presentation beside compactions in the existing conversation view.
 export type MasonLiveState = LiveState & {
@@ -97,7 +99,7 @@ type DreamRuntime = TaskRuntime<null, { phase: "revise" }, null, object>;
 async function dreamFailure(child: ConversationHandle, api: DreamRuntime, text: string, context: Context) {
 	// Keep the request ID for replay of a previously admitted dream.
 	const submission = await child.submit({ type: "input", content: text, requestId: `revise:${api.taskId}` }, context);
-	const timeout = AbortSignal.timeout(90_000);
+	const timeout = AbortSignal.timeout(DREAM_TIMEOUT_MS);
 	const signal = context.abortSignal === undefined ? timeout : AbortSignal.any([context.abortSignal, timeout]);
 	try {
 		const settled = await submission.wait(withAbortSignal(signal, context));
@@ -116,7 +118,7 @@ async function dreamFailure(child: ConversationHandle, api: DreamRuntime, text: 
 }
 
 export function dreamTurnLimit(configuredTurns: number | undefined) {
-	const limit = configuredTurns === undefined ? 20 : configuredTurns;
+	const limit = configuredTurns === undefined ? DEFAULT_DREAM_TURNS : configuredTurns;
 	if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("dreamMaxTurns must be a positive integer");
 	return limit;
 }
@@ -125,8 +127,9 @@ export function createDreaming(config: {
 	memory: DeviceMemory;
 	maxTurns: number;
 	runtime(): { root: Conversation; harness: Harness };
+	setup: ConversationSetup;
 }) {
-	const { memory, maxTurns, runtime } = config;
+	const { memory, maxTurns, runtime, setup } = config;
 	const task = defineTask<null, { phase: "revise" }, null>({
 		name: "mason.revise", // persisted task kind and phase from v0.2
 		version: 1,
@@ -172,12 +175,7 @@ export function createDreaming(config: {
 						id = owned.id;
 						return;
 					}
-					const child = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
-					await configure(tx, child.id, {
-						instructions: INSTRUCTIONS,
-						maxTurns,
-					});
-					id = child.id;
+					id = await createChildConversation(tx, api.taskId, setup, { instructions: INSTRUCTIONS, maxTurns });
 					return undefined;
 				}, context);
 				const child = id === undefined ? undefined : await api.conversation(id, context);

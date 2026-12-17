@@ -101,12 +101,13 @@ export function openModelRuntime(paths: Home): Promise<ModelRuntime> {
 
 /** One scripted faux reply: words, or a tool call the model makes. */
 export type FauxStep = string | { readonly call: string; readonly arguments: JsonObject };
+const FAUX_DEFAULT_STEPS = 100;
 
 export function fauxModels(steps: readonly FauxStep[] | string = "ok"): ChatModels {
 	const provider = fauxProvider();
 	const models = createModels();
 	models.setProvider(provider.provider as Provider);
-	const script = typeof steps === "string" ? Array.from({ length: 100 }, () => steps) : steps;
+	const script = typeof steps === "string" ? Array.from({ length: FAUX_DEFAULT_STEPS }, () => steps) : steps;
 	provider.setResponses(
 		script.map((step) =>
 			typeof step === "string"

@@ -10,7 +10,7 @@ import { CompactionEntry, type TaskId } from "@earendil-works/pi-durable";
 import { statusLine } from "../../../examples/tui/status.mts";
 import type { AgentView } from "../index.ts";
 import { type Agent, createAgent, type FauxStep, ToolResultEntry, UserEntry } from "../index.ts";
-import { maintenanceLimits, maintenancePolicy } from "../src/maintenance.ts";
+import { maintenanceLimits, maintenancePolicy } from "../src/agent/maintenance.ts";
 import { chatFixture, reply } from "./chat-fixture.ts";
 import { bash, script } from "./codemode.ts";
 

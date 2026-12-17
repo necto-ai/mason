@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { SshDeviceOptions } from "./device.ts";
-import { type MasonExtension, sourceName } from "./events.ts";
+import type { SshDeviceOptions } from "../device/device.ts";
+import { type MasonExtension, sourceName } from "../proactive/events.ts";
 import { defaultHome, home } from "./home.ts";
 import { DEFAULT_MODEL_SETTINGS, modelSettings } from "./models.ts";
 

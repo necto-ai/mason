@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { Connection, localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
-import { exportBytes, stageFile } from "../src/file-device.ts";
+import { exportBytes, stageFile } from "../src/files/file-device.ts";
 
 // Use a loopback OpenSSH fixture with a trusted host key. The daemon and PATH are those of the fixture host.
 const [config, host] = process.argv.slice(2);
