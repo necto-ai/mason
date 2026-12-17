@@ -1,4 +1,4 @@
-import { defineExtension, defineTool, section, type ToolRegistration } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { createBashTool, createReadTool } from "@earendil-works/pi-durable/tools";
 import { type McpClient, toLlmContent } from "@earendil-works/pi-mcp";
 import { obj, str } from "@earendil-works/pi-schema";
@@ -53,22 +53,5 @@ export async function mcpExtension(servers: Readonly<Record<string, McpTools>>) 
 			});
 		}
 	}
-	const limit = 8;
-	const shown = names.slice(0, limit);
-	const serversLine = names.length
-		? `Connected MCP servers: ${shown.join(", ")}${names.length > limit ? ` and ${names.length - limit} more` : ""}.`
-		: "";
-	return defineExtension({
-		name: "mcp",
-		tools,
-		sections: [
-			section("tools", ({ agent }) => {
-				const count = agent.deferred.length;
-				const hint = count
-					? `Use codemode with searchTools() to discover ${count} deferred tool${count === 1 ? "" : "s"}.`
-					: "";
-				return [hint, serversLine].filter(Boolean).join(" ") || undefined;
-			}),
-		],
-	});
+	return defineExtension({ name: "mcp", tools });
 }

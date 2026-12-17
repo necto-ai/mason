@@ -30,10 +30,10 @@ Paths are relative to the home directory:
 
 | Path | Purpose |
 | --- | --- |
-| `service/settings.json` | Model selection and the optional SSH endpoint. |
+| `service/settings.json` | Model selection, the optional SSH endpoint, and optional deployment instructions. |
 | `service/data/models.json` | Provider endpoints and model definitions, in [Pi's catalog format](https://github.com/earendil-works/pi/blob/v1.5.0/packages/coding-agent/docs/models-configuration.md). |
 | `service/auth.json` | Provider credentials, read by Pi. |
-| `service/soul.md` | Agent instructions. |
+| `service/soul.md` | Agent identity and soul, editable. |
 | `service/extensions/` | Trusted executable extensions, loaded only when the host opts in. |
 | `service/data/agent.sqlite` | Conversation state with default SQLite storage. |
 | `agent/` | Local device only. Bash starts in `agent/workspace/`, one level below the profile, logs and skills. |
@@ -55,18 +55,32 @@ must support the chosen level. Mason checks the provider/model against `models.j
 In code, put model selection in the `model` group with those same fields; omitted fields use the defaults above.
 Unknown JSON fields and invalid settings are rejected by name. Pi's model catalog and credentials stay separate.
 
+## Prompt and deployment instructions
+
+One prompt module builds the complete system prompt for each root run in a fixed order: identity (`service/soul.md`
+plus fixed tone and behavior guidance), environment (the device working directory), tool map, deployment
+instructions, then memory. The tool map is generated from the configured capabilities, not extension wiring; tool
+descriptions and schemas stay attached to the tools. Extensions contribute tools, hooks, tasks and services, never
+prompt sections.
+
+Pass `instructions` in `createAgent` or set it in `service/settings.json` for deployment-specific guidance such as
+`/files` conventions. It appears in one `<deployment-instructions>` block; leave it unset for no block. Within a run
+the prompt is stable across tool rounds. `soul.md` and device memory are read once per run and refresh on the next
+run.
+
 ## Device memory
 
 On a local device Mason creates `<home>/agent/` as before. On SSH, provision or mount the same directory at
 `<workspaceDir>/agent/` **on the device**. For example, with `workspaceDir: "/work"`, mount only the agent
 directory at `/work/agent`, never `service/` or the whole home. Mason creates only the workspace; shared directories
 such as `/files` are deployment mounts, described in [Shared files](embedding.md#shared-files).
-Mason does not mount, sync, or fall back to a host copy. A missing directory means no memory section. If the device
-is offline or the read times out, chat continues without memory and retries on the next request.
+Mason does not mount, sync, or fall back to a host copy. A missing directory means no memory block. If the device is
+offline or the read times out, chat continues without the memory block for that run and logs the failure.
 
-Each request reads the current profile and skill headers together through Pi (two-second deadline, `python3` on
-an OS with POSIX descriptor-relative file operations). The memory section is at most 10,000 characters, including
-up to 4,800 for `profile.md`. The agent can edit files immediately with Bash. `log/YYYY-MM-DD.md` is read on demand.
+Each root run reads the current profile and skill headers together through Pi once (two-second deadline, `python3` on
+an OS with POSIX descriptor-relative file operations), caches the `<memory>` block for every request in that run, and
+reads it fresh on the next run. Editing memory with Bash during a run becomes visible on the next run. The memory
+block is at most 10,000 characters, including up to 4,800 for `profile.md`. `log/YYYY-MM-DD.md` is read on demand.
 These paths are not a sandbox: give the device account only the permissions you intend the agent to have.
 
 ### Skills
@@ -235,7 +249,8 @@ thresholds. See [the package entry point](../index.ts) for the full startup conf
 | `model` | Code or home JSON | Pick the provider, model, and thinking level. In JSON these are top-level fields. |
 | `mcp` | Code | Supply connected external MCP clients, keyed by server name. |
 | `routines` | Code | Opt in to [device watchers](extensions-and-tools.md#device-routines). Off by default. |
-| `soul` | Code | Seed the instructions when the home has no soul file. Edit the existing soul file to change it. |
+| `soul` | Code | Seed the identity when the home has no soul file. Edit the existing soul file to change it. |
+| `instructions` | Code or home JSON | Optional deployment-specific guidance placed in the fixed deployment-instructions block. |
 | `storage` | Code | Use SQLite by default, or keep conversation state in memory. |
 | `faux` | Code | Use a scripted model for offline runs. |
 | `ssh` | Code or home JSON | Use a separate [SSH device](#ssh-execution-device) for tools and workspace I/O. |
