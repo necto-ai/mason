@@ -38,6 +38,18 @@ test("settings and the catalog are seeded once and left alone", async () => {
 	});
 });
 
+test("deployment instructions are optional home configuration text", async () => {
+	await withHome(async (home) => {
+		const path = homePaths(home).settings;
+		await writeFile(path, JSON.stringify({ instructions: "Use /files for shared files." }));
+		assert.equal((await loadHomeConfig(home)).instructions, "Use /files for shared files.");
+		await writeFile(path, JSON.stringify({ instructions: 7 }));
+		await assert.rejects(loadHomeConfig(home), /settings\.json: instructions must be a string/);
+		await writeFile(path, JSON.stringify({}));
+		assert.equal((await loadHomeConfig(home)).instructions, undefined);
+	});
+});
+
 test("obsolete tool budgets are not silently accepted", async () => {
 	await withHome(async (home) => {
 		await writeFile(homePaths(home).settings, JSON.stringify({ tools: { maxDeclared: 12 } }));

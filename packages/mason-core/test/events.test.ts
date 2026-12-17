@@ -265,7 +265,7 @@ test(
 			const first = seen[0]!;
 			const path = logPath(home, first.state.at);
 			const child = await dream(agent);
-			assert.match(JSON.stringify(child.filter(SystemEntry.is)), /Connected MCP servers.*mason/);
+			assert.doesNotMatch(JSON.stringify(child.filter(SystemEntry.is)), /Connected MCP servers|mcp__mason/);
 			const result = child
 				.filter(ToolResultEntry.is)
 				.map((e) => e.model?.[0])

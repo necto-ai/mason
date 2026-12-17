@@ -27,6 +27,17 @@ This uses a scripted model and writes no conversation state to disk. It still cr
 `home` for each independent agent; reopening the same home resumes its conversation.
 See [Configuration](configuration.md) to choose a model or load settings from a home.
 
+## Prompt and deployment instructions
+
+Mason builds one deterministic system prompt for each root run: identity from `service/soul.md` plus fixed guidance,
+the device working directory, a tool map from configured capabilities, optional deployment instructions, and the
+device `<memory>` block. Extensions contribute tools, hooks, tasks and services, never prompt sections.
+
+Pass deployment-specific guidance such as `/files` conventions as `createAgent({ instructions })` or in
+`service/settings.json`; it appears in one fixed `<deployment-instructions>` block. Within a run the prompt stays stable
+across tool rounds, and memory and soul refresh on the next run. See
+[Configuration](configuration.md#prompt-and-deployment-instructions).
+
 ## Submit and observe
 
 `agent.submit(text, "followUp")` admits input and returns a submission; it does not wait for the turn to finish. Call

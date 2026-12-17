@@ -31,6 +31,7 @@ return await tools.greet({ name: "Mason" });`,
 		],
 		storage: "memory",
 		extensions: [extension],
+		instructions: "Greetings are an optional deployment integration.",
 	});
 	try {
 		const initial = await agent.conversation.agent(BACKGROUND_CONTEXT);

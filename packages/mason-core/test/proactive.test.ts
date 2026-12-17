@@ -54,8 +54,15 @@ test("the model sees lookup, interruption and consent rules, and only codemode i
 	assert.match(prompt, /material.*blocker/i);
 	assert.match(prompt, /evidence.*not authorization/i);
 	assert.match(prompt, /exact action.*authenticated user.*denial.*ambiguity.*quoted/i);
-	assert.match(prompt, /Use codemode with searchTools\(\) to discover 3 deferred tools/);
-	assert.doesNotMatch(prompt, /internal_only/);
+	assert.match(
+		prompt,
+		/Device work: use bash for commands and text output; use read_image only for images produced on the device/,
+	);
+	assert.match(
+		prompt,
+		/External integrations: use codemode with searchTools\(\) for MCP services, not for local device files or commands/,
+	);
+	assert.doesNotMatch(prompt, /internal_only|delegate|Connected MCP servers|To deliver a file|file-delivery/);
 	assert.deepEqual(
 		first!.tools?.map((t) => t.function.name),
 		["codemode"],

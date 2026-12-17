@@ -10,7 +10,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
 import type { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { defineExtension, defineTool, GenerationTask, hook, section } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, GenerationTask, hook } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import type { Component, TuiInputListener } from "@earendil-works/pi-tui";
 import { helperPanel } from "../../../examples/delegate/panel.mts";
@@ -64,7 +64,6 @@ async function report(agent: Agent) {
 
 const privateExtension = defineExtension({
 	name: "parent-private",
-	sections: [section("private", () => "PARENT ONLY PROMPT")],
 	tools: [
 		defineTool({
 			name: "memory_write",
@@ -276,8 +275,7 @@ test("the parent delegates bounded investigations; the child gets a report contr
 	t.after(() => agent.close());
 	await (await agent.submit("Review the workspace", "followUp")).wait(context());
 	const messages = JSON.stringify((await agent.conversation.context(context())).messages);
-	assert.match(messages, /codemode.*delegate.*bulk reading.*tool calls/i);
-	assert.match(messages, /objective.*format.*constraints/i);
+	assert.doesNotMatch(messages, /bulk reading.*tool calls|delegation/i);
 	const { child } = await report(agent);
 	const prompt = (await child.agent(context())).instructions!;
 	assert.match(prompt, /TL;DR.*3 lines.*paths.*not contents.*verification.*blockers/i);

@@ -89,6 +89,8 @@ export interface AgentOptions {
 	readonly ssh?: SshDeviceOptions;
 	readonly storage?: "sqlite" | "memory";
 	readonly extensions?: readonly MasonExtension[];
+	/** Deployment-specific guidance placed in the prompt's fixed deployment-instructions block. */
+	readonly instructions?: string;
 	readonly eventFilter?: EventFilterOptions;
 	/** Connected clients, owned by the caller. */
 	readonly mcp?: Readonly<Record<string, McpTools>>;
@@ -168,6 +170,8 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const { softTokens, compaction } = maintenancePolicy(limits, model.contextWindow);
 	const registry = createRegistry();
 	const runtime = () => ({ root, harness });
+	if (options.instructions !== undefined && typeof options.instructions !== "string")
+		throw new TypeError("instructions must be a string");
 	const dreams = createDreaming({ memory, maxTurns, runtime });
 	const mcpClients = { ...options.mcp, ...(manager && { mason: manager.mcp }) };
 	const mcp = await mcpExtension(mcpClients);
@@ -194,9 +198,18 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			),
 		})),
 		dreams.extension,
-		promptExtension(paths, memory, runtime),
+		promptExtension(paths, {
+			memory,
+			root: () => root,
+			cwd: device.env.cwd,
+			capabilities: { device: true, codemode: true, routines: options.routines === true },
+			...(options.instructions === undefined ? {} : { instructions: options.instructions }),
+		}),
 		automaticMaintenance(runtime, options.dreaming === false ? undefined : dreams.task, softTokens),
-	];
+	].map((extension) => {
+		const { sections: _sections, ...rest } = extension as typeof extension & { sections?: unknown };
+		return rest;
+	});
 	const disk = new Map<string, string>();
 	for (const extension of options.extensions ?? []) {
 		const file = extensionFiles.get(extension);

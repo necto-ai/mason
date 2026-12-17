@@ -1,5 +1,5 @@
 import { contentText } from "@earendil-works/pi-ai";
-import { AssistantEntry, configure, defineExtension, defineTool, section } from "@earendil-works/pi-durable";
+import { AssistantEntry, configure, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import { deviceTools } from "./tools.ts";
 
@@ -54,11 +54,4 @@ const delegateTool = defineTool({
 export const delegate = defineExtension({
 	name: "delegate",
 	tools: [delegateTool],
-	sections: [
-		section("delegation", ({ agent }) => {
-			if (!agent.tools.some((t) => t.name === "delegate") && !agent.deferred.some((t) => t.name === "delegate"))
-				return;
-			return "Use codemode to call delegate for self-contained workspace tasks involving bulk reading, long investigations or more than five tool calls. Give the objective, report format and constraints. Only the final report returns. Keep decisions and external actions here. Do not retry a stopped helper without asking.";
-		}),
-	],
 });

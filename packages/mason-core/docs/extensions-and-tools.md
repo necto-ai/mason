@@ -1,8 +1,10 @@
 # Extensions and tools
 
-Mason accepts Pi-durable extensions at startup through `createAgent({ extensions })`. An extension can contribute tools
-and other Pi agent behavior. Custom
-extensions run in-process with the application's operating-system permissions; load only code you trust.
+Mason accepts Pi-durable extensions at startup through `createAgent({ extensions })`. Extensions own tools, hooks, tasks
+and services; they do not contribute prompt sections. Installing an extension with tools adds no prompt text by itself.
+Custom extensions run in-process with the application's operating-system permissions; load only code you trust. Put
+deployment-specific guidance in the `instructions` startup option or home setting instead; see the
+[configuration guide](configuration.md#prompt-and-deployment-instructions).
 
 A tool supplies a name, description, parameter schema, and an `execute` function. The model sees the description
 and schema when the tool is declared, so describe when to use it and what the inputs mean. Use the public `@earendil-works/pi-durable`
@@ -54,19 +56,22 @@ A fresh conversation declares only [`codemode`](configuration.md#tools). Coding,
 deferred: inside a codemode script, find them with `searchTools()`, inspect them with `describeTool()` or
 `describeNamespace()`, and call them as `await tools.<name>(args)`. No load step is needed, and a call does not add the
 tool to the model's declared list or persist across a reopen. Pi respects `callers: ["tools"]`: those tools are not
-model-discoverable. The tools section counts the deferred tools available to scripts.
+model-discoverable. The system prompt's tool map states the high-level roles from the configured capabilities; tool
+descriptions and schemas stay attached to the tools rather than being copied into the prompt.
 
 Pass already connected Pi `McpClient` instances as `createAgent({ mcp: { calendar: client } })`. The caller
 owns connection, authentication and shutdown. Mason lists tools once on open and exposes them as
-`mcp__calendar__<tool>` for codemode scripts to search and call. Only the first eight server names and an overflow count
-appear in the tools section. Reopen to refresh the catalog. `mason` is reserved for self-management.
+`mcp__calendar__<tool>` for codemode scripts to search and call. The prompt does not carry an MCP server list or tool
+count; discovery finds descriptions and schemas. Reopen to refresh the catalog. `mason` is reserved for self-management.
 
 ### Device routines
 
 Set `routines: true` only on a trusted device. This enables scheduled execution of **agent-editable code** with
 the device account's permissions. Do not run these scripts as host extensions. The agent uses Bash for files and
-searches the `mason` MCP for `set_routine` and `list_routines`. The [offline example](../../../examples/routines/main.mts)
-installs a [plain skill](../../../examples/routines/skills/watch/SKILL.md) and runs one watcher:
+finds routines through the `mason` MCP. When routines are enabled the prompt tool map names `list_routines` and
+`set_routine` for scheduled device checks; their descriptions carry the details. The
+[offline example](../../../examples/routines/main.mts) installs a
+[plain skill](../../../examples/routines/skills/watch/SKILL.md) and runs one watcher:
 
 ```sh
 node examples/routines/main.mts

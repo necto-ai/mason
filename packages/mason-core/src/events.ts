@@ -15,7 +15,7 @@ export function validateEvent({ id, kind, summary }: ServiceEvent) {
 
 type SourceContext = { signal: AbortSignal; emit(event: ServiceEvent): Promise<void> };
 export type Source = { readonly name: string; run(context: SourceContext): Promise<void> };
-export type MasonExtension = Pi.Extension & {
+export type MasonExtension = Omit<Pi.Extension, "sections"> & {
 	readonly services?: readonly Source[];
 };
 

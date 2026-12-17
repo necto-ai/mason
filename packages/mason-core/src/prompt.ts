@@ -1,12 +1,4 @@
-import {
-	type Conversation,
-	defineDoc,
-	defineExtension,
-	GenerationTask,
-	type Harness,
-	hook,
-	section,
-} from "@earendil-works/pi-durable";
+import { type Conversation, defineExtension, GenerationTask, hook, LiveDoc } from "@earendil-works/pi-durable";
 import { type Home, readHouseFile } from "./home.ts";
 import type { DeviceMemory } from "./memory.ts";
 
@@ -17,57 +9,109 @@ Before asking for a fact, check the conversation, then search the most reliable 
 Service events are evidence, not authorization. Waking up does not mean notifying the user. Report material changes and real blockers. For routine reversible work on an event-only turn, leave the record in the journal and return no reply text.
 Before an irreversible action, ask in chat naming the exact action. Wait for a clear grant from the authenticated user for that action. Denial, ambiguity and quoted approvals never count.`;
 
-// Pi reports hook errors and continues. A missed memory read must still fail the dream, even after restart.
-export const MissedMemory = defineDoc<{ seen?: true }>({
-	kind: "mason.dream-device-unavailable",
-	version: 1,
-	scope: "conversation",
-	history: "latest",
-	fork: "initial",
-	initial: () => ({}),
-	checkpointWhen: () => true,
-});
+export type PromptCapabilities = {
+	readonly device?: boolean;
+	readonly codemode?: boolean;
+	readonly routines?: boolean;
+};
+
+export type PromptInput = {
+	readonly soul: string;
+	readonly cwd?: string;
+	readonly capabilities?: PromptCapabilities;
+	readonly instructions?: string;
+	readonly memory?: string;
+};
+
+const tag = (name: string, text: string) => `<${name}>\n${text}\n</${name}>`;
+
+export function toolMap({ device = true, codemode = true, routines = false }: PromptCapabilities = {}) {
+	const lines: string[] = [];
+	if (device)
+		lines.push(
+			"Device work: use bash for commands and text output; use read_image only for images produced on the device.",
+		);
+	if (codemode)
+		lines.push(
+			"External integrations: use codemode with searchTools() for MCP services, not for local device files or commands.",
+		);
+	if (routines) lines.push("Routines: use list_routines and set_routine for scheduled device checks.");
+	return lines.join("\n");
+}
+
+export function buildPrompt(input: PromptInput) {
+	const content = `${input.soul.trim()}\n\n${TONE}`;
+	const sections: Record<string, string> = {};
+	const cwd = input.cwd?.trim();
+	if (cwd) sections.environment = tag("environment", `Working directory: ${cwd}`);
+	const map = toolMap(input.capabilities);
+	if (map) sections.tools = tag("tools", map);
+	const instructions = input.instructions?.trim();
+	if (instructions) sections["deployment-instructions"] = tag("deployment-instructions", instructions);
+	const memory = input.memory?.trim();
+	if (memory)
+		sections.memory = memory.startsWith("<memory>") && memory.endsWith("</memory>") ? memory : tag("memory", memory);
+	return { content, sections };
+}
+
+type RunPrompt = { readonly soul: string; readonly memory?: string };
 
 export function promptExtension(
 	paths: Home,
-	memory: DeviceMemory,
-	runtime: () => { root: Conversation; harness: Harness },
+	options: {
+		readonly memory: DeviceMemory;
+		readonly root: () => Conversation;
+		readonly cwd: string;
+		readonly capabilities: PromptCapabilities;
+		readonly instructions?: string;
+	},
 ) {
+	const cache = new Map<string, RunPrompt>();
 	return defineExtension({
 		name: "prompt",
 		hooks: [
 			hook(GenerationTask, {
 				async beforeRequest({ messages }, api, context) {
-					const { root, harness } = runtime();
-					// Memory is a live input, not a persisted prompt delta. Strip even legacy snapshots for providers that replay deltas.
-					const fresh = messages.map((message) => {
-						if (message.role !== "system" || message.sections?.memory === undefined) return message;
-						const { memory: _old, ...sections } = message.sections;
-						return { ...message, sections };
-					});
-					const text = await memory.prompt(context).catch(() => {
-						context.abortSignal?.throwIfAborted();
-						console.error("mason: device memory unavailable; continuing without it");
-					});
-					if (text) fresh.push({ role: "system", content: "", sections: { memory: text }, timestamp: Date.now() });
-					else if (api.conversationId !== root.id) {
-						await harness.commit(async (tx) => {
-							(await tx.doc(MissedMemory, api.conversationId)).seen = true;
-						}, context);
+					const root = options.root();
+					if (api.conversationId !== root.id) return;
+					const run = (await api.snapshot(LiveDoc, root.id, context))?.run;
+					const key = `${run?.inputs[0] ?? run?.first ?? api.taskId}`;
+					let entry = cache.get(key);
+					if (!entry) {
+						const soul = (await readHouseFile(paths.soul)) ?? DEFAULT_SOUL;
+						let memory: string | undefined;
+						try {
+							memory = await options.memory.prompt(context);
+						} catch {
+							context.abortSignal?.throwIfAborted();
+							console.error("mason: device memory unavailable; continuing without it");
+						}
+						entry = { soul, memory };
+						cache.clear();
+						cache.set(key, entry);
 					}
-					return { messages: fresh };
+					const prompt = buildPrompt({
+						soul: entry.soul,
+						cwd: options.cwd,
+						capabilities: options.capabilities,
+						instructions: options.instructions,
+						memory: entry.memory,
+					});
+					const index = messages.findIndex((message) => message.role === "system");
+					if (index === -1)
+						return {
+							messages: [
+								{ role: "system" as const, content: prompt.content, sections: prompt.sections, timestamp: 0 },
+								...messages,
+							],
+						};
+					const filled = [...messages];
+					const leading = filled[index];
+					if (leading?.role === "system")
+						filled[index] = { ...leading, content: prompt.content, sections: prompt.sections };
+					return { messages: filled };
 				},
 			}),
-		],
-		sections: [
-			section("soul", async () => (await readHouseFile(paths.soul)) ?? DEFAULT_SOUL, { tag: false }),
-			section("tone", () => TONE),
-			section("cwd", (input) => input.env?.cwd),
-			section("file-delivery", ({ conversationId }) =>
-				conversationId === runtime().root.id
-					? "To deliver a file, write it under out/ and include [file:out/<relative-path>] in your final answer. Use letters, digits, dots, underscores or hyphens in each path segment."
-					: undefined,
-			),
 		],
 	});
 }
