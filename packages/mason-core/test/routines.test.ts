@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { McpClient } from "@earendil-works/pi-mcp";
 import { createInMemoryTransportPair } from "@earendil-works/pi-mcp/testing";
@@ -90,4 +91,52 @@ test("Pi can connect to the Mason MCP without access to the agent's other tools"
 	);
 	assert.deepEqual((await client.callTool("list_routines")).content, [{ type: "text", text: "[]" }]);
 	assert.equal((await client.callTool("bash", { command: "pwd" })).isError, true);
+});
+
+test("a failed routine emits one safe failure receipt across reopen", { timeout: 12000 }, async (t) => {
+	const home = await mkdtemp(join(tmpdir(), "mason-routine-failed-"));
+	t.after(() => rm(home, { recursive: true, force: true }));
+	const options = { home, routines: true };
+	let { agent } = await createAgent({
+		...options,
+		faux: [
+			{
+				call: "bash",
+				arguments: {
+					command:
+						"mkdir -p ../routines && printf '#!/bin/sh\\necho SECRET_STDERR >&2\\nexit 7\\n' > ../routines/broken.sh",
+				},
+			},
+			{ call: "tool_search", arguments: { query: "set_routine" } },
+			{ call: "mcp__mason__set_routine", arguments: { name: "broken", everySeconds: 1 } },
+			"Ready.",
+		],
+	});
+	try {
+		await (await agent.submit("Watch with a broken script", "followUp")).wait(context);
+		await t.waitFor(
+			async () => {
+				const same = await agent.eventJournal!.entries({ order: "ascending" }, 50, undefined, context);
+				assert.equal(same.items.filter((e) => e.kind === "mason.event-received").length, 1);
+			},
+			{ timeout: 5000 },
+		);
+		const journal = await agent.eventJournal!.entries({ order: "ascending" }, 50, undefined, context);
+		const receipt = journal.items.find((e) => e.kind === "mason.event-received")!;
+		assert.match(JSON.stringify(receipt.data), /"id":"broken:failure:\d+"/);
+		assert.match(JSON.stringify(receipt.data), /"kind":"routine.failure"/);
+		assert.match(JSON.stringify(receipt.data), /"summary":"Exited with status 7"/);
+		assert.doesNotMatch(JSON.stringify(journal.items), /SECRET_STDERR/);
+		await agent.mcp!.callTool("set_routine", { name: "broken", everySeconds: 0 });
+	} finally {
+		await agent.close();
+	}
+	({ agent } = await createAgent({ ...options, faux: true }));
+	try {
+		await delay(300);
+		const journal = await agent.eventJournal!.entries({ order: "ascending" }, 50, undefined, context);
+		assert.equal(journal.items.filter((e) => e.kind === "mason.event-received").length, 1);
+	} finally {
+		await agent.close();
+	}
 });

@@ -11,6 +11,8 @@ const SECTION_MAX_CHARS = 10_000;
 const DISCOVERY_MAX = 128;
 const HEADER_MAX_BYTES = 8_192;
 const IO_MS = 2_000;
+const ROUTINE_TIMEOUT_MS = 30_000;
+const ROUTINE_MISSING = "__mason_routine_missing__";
 
 // One round trip over Pi. Pin each directory and reject symlinks, special files, and hard links.
 // This constrains Mason's own I/O, not the agent's general-purpose workspace tools.
@@ -59,7 +61,9 @@ if mode == 'probe': sys.exit(0)
 if mode in ('routine', 'check-routine'):
     name = args[0]
     script = read(directory(root, 'routines'), name + '.sh', 32768, 32768)
-    if not script: raise ValueError('missing routine')
+    if not script:
+        if mode == 'routine': print('__mason_routine_missing__'); sys.exit(0)
+        raise ValueError('missing routine')
     if mode == 'check-routine': sys.exit(0)
     os.execlp('bash', 'bash', '-c', script[0], name, args[1])
 if mode == 'rules':
@@ -171,14 +175,30 @@ Read the relevant dated log on demand: ${root}/log/<YYYY-MM-DD>.md (today: ${tod
 	return `<memory>\n${blocks.join("\n\n")}\n</memory>`;
 }
 
+export type RoutineFailureReason = "missing" | "exit" | "timeout" | "invalid-output" | "unavailable";
+
+export class RoutineFailure extends Error {
+	readonly reason: RoutineFailureReason;
+	readonly summary: string;
+
+	constructor(reason: RoutineFailureReason, summary: string) {
+		super(summary);
+		this.name = "RoutineFailure";
+		this.reason = reason;
+		this.summary = summary;
+	}
+}
+
 export function deviceMemory(env: ExecutionEnv, root: ".." | "agent") {
 	async function run(mode: string, context: Context, ...args: string[]) {
 		// A daemon handshake can outlast Pi's command timeout. Race the whole operation, not just remote execution.
-		const ms = mode === "routine" ? 30_000 : IO_MS;
+		const routine = mode === "routine";
+		const ms = routine ? ROUTINE_TIMEOUT_MS : IO_MS;
 		const timeout = AbortSignal.timeout(ms);
 		const signal = context.abortSignal ? AbortSignal.any([timeout, context.abortSignal]) : timeout;
 		signal.throwIfAborted();
 		let output = "";
+		let tooLarge = false;
 		const deadline = Promise.withResolvers<never>();
 		const onAbort = () => deadline.reject(new Error("device memory read/write timed out or was cancelled"));
 		signal.addEventListener("abort", onAbort, { once: true });
@@ -191,7 +211,10 @@ export function deviceMemory(env: ExecutionEnv, root: ".." | "agent") {
 						timeout: ms / 1000,
 						onOutput(text, _context, { stream }) {
 							if (stream === "stdout") output += text;
-							if (mode === "routine" && output.length > 8192) throw new Error("Routine output too large");
+							if (routine && output.length > 8192) {
+								tooLarge = true;
+								throw new Error("Routine output too large");
+							}
 							if (output.length > 6 * (DISCOVERY_MAX * (HEADER_MAX_BYTES + 128) + 4 * PROFILE_MAX_CHARS))
 								throw new Error("memory output exceeded its limit");
 						},
@@ -199,10 +222,27 @@ export function deviceMemory(env: ExecutionEnv, root: ".." | "agent") {
 					withAbortSignal(signal, context),
 				),
 			]);
-			if (!result.ok) throw new Error(`device memory unavailable (${result.error.code})`);
-			if (result.value.exitCode !== 0)
-				throw new Error("device memory unavailable (cannot inspect the path; check permissions and python3)");
+			if (!result.ok) {
+				if (!routine) throw new Error(`device memory unavailable (${result.error.code})`);
+				if (tooLarge) throw new RoutineFailure("invalid-output", "Printed more than 8192 bytes of output");
+				if (timeout.aborted || result.error.code === "timeout")
+					throw new RoutineFailure("timeout", "Timed out after 30 seconds");
+				if (context.abortSignal?.aborted) throw result.error;
+				throw new RoutineFailure("unavailable", "Could not run the script");
+			}
+			if (result.value.exitCode !== 0) {
+				if (!routine)
+					throw new Error("device memory unavailable (cannot inspect the path; check permissions and python3)");
+				if (tooLarge) throw new RoutineFailure("invalid-output", "Printed more than 8192 bytes of output");
+				throw new RoutineFailure("exit", `Exited with status ${result.value.exitCode}`);
+			}
 			return output;
+		} catch (error) {
+			if (!routine || error instanceof RoutineFailure) throw error;
+			if (context.abortSignal?.aborted) throw error;
+			if (tooLarge) throw new RoutineFailure("invalid-output", "Printed more than 8192 bytes of output");
+			if (timeout.aborted) throw new RoutineFailure("timeout", "Timed out after 30 seconds");
+			throw new RoutineFailure("unavailable", "Could not run the script");
 		} finally {
 			signal.removeEventListener("abort", onAbort);
 		}
@@ -212,10 +252,20 @@ export function deviceMemory(env: ExecutionEnv, root: ".." | "agent") {
 		checkRoutine: (name: string, context: Context) => run("check-routine", context, name),
 		async runRoutine(name: string, at: number, context: Context) {
 			const raw = (await run("routine", context, name, String(at))).trim();
+			if (raw === ROUTINE_MISSING) throw new RoutineFailure("missing", "Script is missing");
 			if (!raw) return;
-			const event: ServiceEvent = JSON.parse(raw);
-			validateEvent(event);
-			return event;
+			let event: unknown;
+			try {
+				event = JSON.parse(raw);
+			} catch {
+				throw new RoutineFailure("invalid-output", "Printed output that was not a JSON event");
+			}
+			try {
+				validateEvent(event as ServiceEvent);
+			} catch {
+				throw new RoutineFailure("invalid-output", "Printed an invalid event");
+			}
+			return event as ServiceEvent;
 		},
 		async prompt(context: Context) {
 			const index: Index | null = JSON.parse(
