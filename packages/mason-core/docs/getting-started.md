@@ -46,4 +46,4 @@ npm run tui --prefix packages/mason-core
 ```
 
 The TUI uses `~/.mason/tui` unless `MASON_HOME` is set. For embedding in another application, see [Embedding](embedding.md).
-For model and file setup, see [Configuration](configuration.md).
+For model setup, see [Configuration](configuration.md); for the shared file convention, see [Embed Mason](embedding.md#shared-files).

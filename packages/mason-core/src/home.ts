@@ -43,10 +43,6 @@ export async function ensureHome(paths: Home, soul: string, local = true): Promi
 		await mkdir(directory, { recursive: true, mode: 0o700 });
 		await chmod(directory, 0o700).catch(() => undefined);
 	}
-	if (local)
-		await mkdir(join(paths.workspaceDir, "out"), { mode: 0o700 }).catch((error) => {
-			if (error.code !== "EEXIST") throw error;
-		});
 	if (!existsSync(paths.soul)) await writeFile(paths.soul, `${soul}\n`, { encoding: "utf8", mode: 0o600 });
 }
 

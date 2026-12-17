@@ -13,17 +13,11 @@ const Schedule = defineDoc<{ items: Routine[] }>({
 	initial: () => ({ items: [] }),
 	checkpointWhen: () => true,
 });
-const listSchema = obj({});
 const setSchema = obj({
 	name: str({ pattern: "^[a-z0-9][a-z0-9_-]{0,47}$" }),
 	everySeconds: int({ minimum: 0, maximum: 31_536_000 }),
 });
-const filterSchema = obj({
-	prompt: str(),
-	event: obj({ id: str(), kind: str(), summary: str(), source: str(), at: int({ description: "Unix ms" }) }),
-});
 const validSchedule = compile(setSchema).check;
-const output = (text: string) => [{ type: "text" as const, text }];
 
 export function createRoutines(root: () => Conversation, memory: DeviceMemory): MasonExtension {
 	let wake = Promise.withResolvers<void>();

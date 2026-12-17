@@ -26,22 +26,22 @@ suite, the compiler and the linter are the other three, and CI runs all of them 
 its build by reading `ldd --version`, which on NixOS reports glibc. So the launcher reaches for a binary the install did
 not fetch.
 
-The file-transfer example and real SSH fixture run separately from `check`:
+The shared-files example and real SSH fixture run separately from `check`:
 
 ```sh
 node examples/files/main.mts
-bash packages/mason-core/test/ssh-files.sh
+bash packages/mason-core/test/ssh-device.sh
 ```
 
-These use `python3`. The SSH check also needs OpenSSH (client, key generator, and a server that can run on loopback
-as the current user). It creates temporary keys and a device home, transfers a 25 MiB file, and checks that
-`createAgent({ ssh })` executes in the configured workspace, refuses missing or changed host keys without falling back,
-and preserves file errors, command timeouts, and cancellation without persisting raw SSH diagnostics.
+The SSH check needs `python3` and OpenSSH (client, key generator, and a server that can run on loopback as the
+current user). It creates temporary keys and a device home, and checks that `createAgent({ ssh })` executes in the
+configured workspace, refuses missing or changed host keys without falling back, and preserves tool errors, command
+timeouts, and cancellation without persisting raw SSH diagnostics.
 
 The Podman device runs the same startup against a container instead of the host:
 
 ```sh
-bash packages/mason-core/test/podman-device.sh            # scripted turn, upload, interruption, restart
+bash packages/mason-core/test/podman-device.sh            # scripted turn, shared /files, interruption, restart
 bash packages/mason-core/test/podman-device.sh --serve    # keep the device up for the TUI
 ```
 

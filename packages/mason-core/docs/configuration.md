@@ -36,7 +36,6 @@ Paths are relative to the home directory:
 | `service/soul.md` | Agent instructions. |
 | `service/extensions/` | Trusted executable extensions, loaded only when the host opts in. |
 | `service/data/agent.sqlite` | Conversation state with default SQLite storage. |
-| `service/data/files.sqlite` | Snapshots, linked-file records and answer resolutions; file IDs persist even with `storage: "memory"`. |
 | `agent/` | Local device only. Bash starts in `agent/workspace/`, one level below the profile, logs and skills. |
 
 If no settings file exists, `loadHomeConfig` seeds it with the default model. An existing settings file is never rewritten:
@@ -60,7 +59,8 @@ Unknown JSON fields and invalid settings are rejected by name. Pi's model catalo
 
 On a local device Mason creates `<home>/agent/` as before. On SSH, provision or mount the same directory at
 `<workspaceDir>/agent/` **on the device**. For example, with `workspaceDir: "/work"`, mount only the agent
-directory at `/work/agent`, never `service/` or the whole home. The workspace itself still holds `inbox/` and `out/`.
+directory at `/work/agent`, never `service/` or the whole home. Mason creates only the workspace; shared directories
+such as `/files` are deployment mounts, described in [Shared files](embedding.md#shared-files).
 Mason does not mount, sync, or fall back to a host copy. A missing directory means no memory section. If the device
 is offline or the read times out, chat continues without memory and retries on the next request.
 
@@ -167,7 +167,8 @@ uses the local device, as before.
 
 `test/podman-device.sh` proves this slice on one machine with rootless Podman. It builds a small Ubuntu 24.04 image
 with `sshd` and `python3`, generates a throwaway device key, a client key and `known_hosts`, publishes `sshd` on a free
-loopback port, and mounts the workspace at `/workspace` and the editable agent directory at `/workspace/agent`.
+loopback port, and mounts the workspace at `/workspace`, the editable agent directory at `/workspace/agent`, and a
+temporary shared files directory at `/files`.
 Mason's service state and the client private key stay on the host. The script removes
 the container, the keys and the workspace on exit and keeps the image cached for the next run; it refuses a rootful
 Podman, where the boundary under test would not exist. It needs Node 26, Podman and an OpenSSH client.
@@ -176,11 +177,12 @@ Podman, where the boundary under test would not exist. It needs Node 26, Podman 
 bash packages/mason-core/test/podman-device.sh
 ```
 
-It runs three scripted sessions: describe the device and stage an upload, confirm the upload by digest and stop the
-container during a running command, then reopen Mason while the device is still stopped. It checks where the tool
-ran, that a profile edit reached the mounted directory, that SQLite stayed on the host, and that both the interrupted command
-and a later connection attempt report unavailability without running on the host or losing conversation history. Pass `--serve` to keep the device up
-and print a `MASON_HOME` whose `settings.json` names it, for starting the TUI by hand:
+It runs three scripted sessions: describe the device and copy a shared file under `/files`, confirm the copy by
+digest and stop the container during a running command, then reopen Mason while the device is still stopped. It
+checks where the tool ran, that a profile edit reached the mounted directory, that SQLite stayed on the host, and that
+both the interrupted command and a later connection attempt report unavailability without running on the host or
+losing conversation history. Pass `--serve` to keep the device up and print a `MASON_HOME` whose `settings.json` names
+it, for starting the TUI by hand:
 
 ```sh
 bash packages/mason-core/test/podman-device.sh --serve
@@ -189,25 +191,6 @@ MASON_HOME=/tmp/.../host npm run tui --prefix packages/mason-core
 
 This is a transport and workspace proof on one machine. It makes no claim of host isolation, and the endpoint stays
 optional: an agent opened without `ssh` still runs on the local device.
-
-## File transfer
-
-Set `files` in code when opening the agent. Each option takes a positive safe integer.
-
-| Option | Default | Meaning |
-| --- | ---: | --- |
-| `files.maxFileBytes` | 25 MiB | Largest upload, submitted snapshot, or exported file (up to 256 MiB). |
-| `files.maxMessageFiles` | 10 | Most distinct references per message; repeat markers count once. |
-| `files.maxMessageBytes` | 100 MiB | Total bytes allowed across distinct snapshots in a message. |
-| `files.retentionDays` | 90 | Days after storage before `files.get` reports expiry (up to 365,000). |
-
-Changing retention affects new snapshots only. Mason reclaims expired bytes at startup and periodically while open;
-it retains metadata so IDs in old answers still report expiry. File IDs stay scoped to the agent home. Linked files
-count toward `maxMessageFiles`, but not snapshot size or expiry limits; their source controls access and availability.
-
-Transfer uses the same Pi device as the tools. The device needs `python3` on `PATH` and POSIX descriptor-relative
-file operations to open each export path component without following symlinks. If the device cannot do this,
-Mason refuses the transfer rather than falling back to an unchecked read.
 
 ## Context and dreaming
 
@@ -255,7 +238,6 @@ thresholds. See [the package entry point](../index.ts) for the full startup conf
 | `soul` | Code | Seed the instructions when the home has no soul file. Edit the existing soul file to change it. |
 | `storage` | Code | Use SQLite by default, or keep conversation state in memory. |
 | `faux` | Code | Use a scripted model for offline runs. |
-| `files` | Code | Set the file-transfer size, count, and retention limits. |
 | `ssh` | Code or home JSON | Use a separate [SSH device](#ssh-execution-device) for tools and workspace I/O. |
 | `maintenance`, `dreaming`, `dreamMaxTurns` | Code | Set context and dreaming policies. |
 | `extensions` | Code or trusted home modules | Register [tools and services](extensions-and-tools.md#extensions-from-a-home). |
