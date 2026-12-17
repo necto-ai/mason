@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { type ExecutionEnv, ExecutionError } from "@earendil-works/pi-durable/env";
 import { createAgent, type FauxStep } from "../index.ts";
-import { localDevice } from "../src/device.ts";
-import { deviceMemory, RoutineFailure } from "../src/memory.ts";
+import { localDevice } from "../src/device/device.ts";
+import { deviceMemory, RoutineFailure } from "../src/prompt/memory.ts";
 import { type ChatRequest, chatFixture, reply, systemPrompt } from "./chat-fixture.ts";
 import { bash } from "./codemode.ts";
 
@@ -17,7 +17,7 @@ const knots = `${root}/skills/knots/SKILL.md`;
 const skill = (name: string, desc: string) => `---\nname: ${name}\ndescription: ${desc}\n---\nSKILL BODY PRIVATE\n`;
 
 test(
-	"device memory is visible before a tool call, editable immediately, and fresh after reopen",
+	"device memory is visible before a tool call, cached for the run, and fresh after reopen",
 	{ timeout: 15_000 },
 	async (t) => {
 		const home = await mkdtemp(join(tmpdir(), "mason-memory-"));
@@ -56,7 +56,7 @@ test(
 			requests.push(body);
 			reply(res, steps.shift() ?? "Unexpected request");
 		});
-		const open = () => createAgent({ home, dreaming: false });
+		const open = () => createAgent({ home });
 		let { agent } = await open();
 		try {
 			assert.equal(
@@ -76,11 +76,13 @@ test(
 			);
 			assert.deepEqual(
 				requests[0]!.tools?.map((t) => t.function.name),
-				["codemode"],
+				["codemode", "bash", "read_image"],
 			);
 			assert.ok(requests[0]!.tools?.every((tool) => !tool.function.name.startsWith("memory_")));
-			assert.match(systemPrompt(requests[1]!), /invoices in green/);
-			assert.match(systemPrompt(requests[2]!), /Tie only floating lines/);
+			assert.match(systemPrompt(requests[1]!), /invoices in blue/);
+			assert.match(systemPrompt(requests[1]!), /Tie mooring lines/);
+			assert.match(systemPrompt(requests[2]!), /invoices in blue/);
+			assert.doesNotMatch(systemPrompt(requests[2]!), /invoices in green|Tie only floating lines/);
 		} finally {
 			await agent.close();
 		}
@@ -89,6 +91,7 @@ test(
 			const settled = await (await agent.submit("What color for this invoice?", "followUp")).wait(context);
 			assert.equal(settled.status, "done");
 			assert.match(systemPrompt(requests[3]!), /invoices in green/);
+			assert.match(systemPrompt(requests[3]!), /Tie only floating lines/);
 			assert.doesNotMatch(systemPrompt(requests[3]!), /invoices in blue/);
 			assert.equal(await readFile(join(workspace, profile), "utf8"), "Prepare invoices in green.\n");
 		} finally {

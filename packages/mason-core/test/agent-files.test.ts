@@ -13,8 +13,8 @@ test("read_image returns an attachment, never text disguised as an image", async
 		home,
 		storage: "memory",
 		faux: [
-			script('return await tools.read_image({ path: "text.png" });'),
-			script('const r = await tools.read_image({ path: "image.png" }); image(r); return "ok";'),
+			{ call: "read_image", arguments: { path: "text.png" } },
+			{ call: "read_image", arguments: { path: "image.png" } },
 			"done",
 		],
 	});
@@ -37,7 +37,7 @@ test("read_image returns an attachment, never text disguised as an image", async
 	assert.ok(ok?.role === "toolResult" && !ok.isError && ok.content.some((c) => c.type === "image"));
 });
 
-test("the MCP prompt shows a bounded server list, not schemas; discovery needs no load step", async (t) => {
+test("MCP tools stay discoverable without a prompt server list or schemas", async (t) => {
 	const home = await mkdtemp(join(tmpdir(), "mason-mcp-"));
 	t.after(() => rm(home, { recursive: true, force: true }));
 	const mcp = Object.fromEntries(
@@ -72,23 +72,26 @@ test("the MCP prompt shows a bounded server list, not schemas; discovery needs n
 		const initial = await agent.conversation.agent(context);
 		assert.deepEqual(
 			initial.tools.map((t) => t.name),
-			["codemode"],
+			["codemode", "bash", "read_image"],
 		);
 		assert.deepEqual(
 			initial.deferred.map((t) => t.name),
-			["bash", "read_image", ...Object.keys(mcp).map((s) => `mcp__${s}__lookup`)],
+			Object.keys(mcp).map((s) => `mcp__${s}__lookup`),
 		);
 		await (await agent.submit("Look up the record", "followUp")).wait(context);
 		const entries = await agent.entries();
 		const first = entries.find(SystemEntry.is)?.model?.[0];
 		assert.equal(first?.role, "system");
-		assert.match(first.sections?.tools ?? "", /12 deferred tools/);
-		assert.match(first.sections?.tools ?? "", /server0.*server7 and 2 more/);
-		assert.doesNotMatch(JSON.stringify(first), /server9|lookup record/);
+		if (first?.role === "system") {
+			assert.equal(first.content, "");
+			assert.equal(first.sections, undefined);
+			assert.ok(first.toolsAdded?.some((tool) => tool.name === "codemode"));
+		}
+		assert.doesNotMatch(JSON.stringify(first), /server9|lookup record|Connected MCP servers|deferred tool/);
 		assert.match(JSON.stringify(entries.filter(ToolResultEntry.is)), /record from 9/);
 		assert.deepEqual(
 			(await agent.conversation.agent(context)).tools.map((t) => t.name),
-			["codemode"],
+			["codemode", "bash", "read_image"],
 		);
 	} finally {
 		await agent.close();
@@ -97,7 +100,7 @@ test("the MCP prompt shows a bounded server list, not schemas; discovery needs n
 	try {
 		assert.deepEqual(
 			(await agent.conversation.agent(context)).tools.map((t) => t.name),
-			["codemode"],
+			["codemode", "bash", "read_image"],
 		);
 	} finally {
 		await agent.close();

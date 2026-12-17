@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { createAgent, type FauxStep, type SshDeviceOptions, ToolResultEntry, UserEntry } from "../index.ts";
-import { script } from "./codemode.ts";
 
 const [fixture, portText, container] = process.argv.slice(2);
 assert.ok(fixture && portText && container, "Usage: node podman-device.mts <fixture> <port> <container>");
@@ -22,14 +21,17 @@ const ssh: SshDeviceOptions = {
 };
 const home = join(fixture, "host");
 const hostWorkspace = join(home, "agent", "workspace");
-const shared = join(fixture, "workspace");
+const workspaceMount = join(fixture, "workspace");
+const sharedFiles = join(fixture, "files");
 const leaked = join(fixture, "host-leak");
-const uploadBytes = Uint8Array.from({ length: 1024 }, (_, i) => i % 251);
+const sharedBytes = Uint8Array.from({ length: 1024 }, (_, i) => i % 251);
 
-const bash = (command: string, options: { readonly timeout?: number } = {}): FauxStep =>
-	script(`const result = await tools.bash(${JSON.stringify({ command, ...options })}); return result.output;`);
+const bash = (command: string, options: { readonly timeout?: number } = {}): FauxStep => ({
+	call: "bash",
+	arguments: { command, ...options },
+});
 
-const open = (steps: readonly FauxStep[]) => createAgent({ home, ssh, faux: steps, dreaming: false });
+const open = (steps: readonly FauxStep[]) => createAgent({ home, ssh, faux: steps });
 
 async function submit(agent: Awaited<ReturnType<typeof open>>["agent"], text: string) {
 	const submission = await agent.submit(text, "followUp");
@@ -53,43 +55,45 @@ const inspect = bash(
 	].join("; "),
 );
 
-const first = await open([inspect, "Finished", "Finished"]);
-let staged: string;
+await mkdir(join(sharedFiles, "inbox"), { recursive: true });
+await writeFile(join(sharedFiles, "inbox", "input.txt"), sharedBytes);
+const note = "Done [Note](/files/outbox/note.txt)";
+const copyShared = bash(
+	"mkdir -p /files/outbox && cp /files/inbox/input.txt /files/outbox/note.txt && sha256sum /files/outbox/note.txt",
+);
+const first = await open([inspect, "Finished", copyShared, note]);
 try {
 	await submit(first.agent, "Describe this device");
-	const upload = await first.agent.files.put({ name: "a.bin", bytes: uploadBytes, mediaType: "application/x-test" });
-	staged = upload.id;
-	await submit(first.agent, `[file:${upload.id}] Keep this.`);
-	assert.deepEqual(await readdir(join(shared, "inbox", upload.id)), ["a.bin"]);
-	assert.deepEqual(new Uint8Array(await readFile(join(shared, "inbox", upload.id, "a.bin"))), uploadBytes);
+	await submit(first.agent, "Copy /files/inbox/input.txt to /files/outbox/note.txt");
+	assert.deepEqual(new Uint8Array(await readFile(join(sharedFiles, "outbox", "note.txt"))), sharedBytes);
 } finally {
 	await first.agent.close();
 }
 
-assert.match(await readFile(join(shared, "device.txt"), "utf8"), /^Ubuntu 24\.04/);
-assert.equal(await readFile(join(shared, "marker.txt"), "utf8"), "container");
+assert.match(await readFile(join(workspaceMount, "device.txt"), "utf8"), /^Ubuntu 24\.04/);
+assert.equal(await readFile(join(workspaceMount, "marker.txt"), "utf8"), "container");
 assert.equal(await readFile(join(home, "agent", "profile.md"), "utf8"), "device-memory\n");
-assert.equal(await readFile(join(shared, "home.txt"), "utf8"), "/root");
-assert.equal(await readFile(join(shared, "cwd.txt"), "utf8"), "/workspace");
-assert.equal(existsSync(join(shared, "host-visible.txt")), false);
+assert.equal(await readFile(join(workspaceMount, "home.txt"), "utf8"), "/root");
+assert.equal(await readFile(join(workspaceMount, "cwd.txt"), "utf8"), "/workspace");
+assert.equal(existsSync(join(workspaceMount, "host-visible.txt")), false);
 await assert.rejects(readFile(join(hostWorkspace, "device.txt"), "utf8"), /ENOENT/);
 await assert.rejects(readFile(join(hostWorkspace, "marker.txt"), "utf8"), /ENOENT/);
 assert.equal(existsSync(join(home, "service", "data", "agent.sqlite")), true);
 assert.deepEqual(
-	(await readdir(shared)).filter((name) => name.endsWith(".sqlite")),
+	(await readdir(workspaceMount)).filter((name) => name.endsWith(".sqlite")),
 	[],
 );
 
-const digest = createHash("sha256").update(uploadBytes).digest("hex");
-const verify = bash(`test -f /workspace/inbox/${staged}/a.bin && sha256sum /workspace/inbox/${staged}/a.bin`);
+const digest = createHash("sha256").update(sharedBytes).digest("hex");
+const verify = bash("test -f /files/outbox/note.txt && sha256sum /files/outbox/note.txt");
 const interrupt = bash(`printf started > in-flight; sleep 40; printf leaked > '${leaked}'`, { timeout: 45 });
 const second = await open([verify, "Finished", interrupt, "Finished"]);
 try {
-	await submit(second.agent, "Confirm the upload is here.");
+	await submit(second.agent, "Confirm the shared note is here.");
 	assert.match(await lastToolResult(second.agent), new RegExp(digest));
 	const submission = await second.agent.submit("Wait on the device", "followUp");
 	const deadline = AbortSignal.timeout(10_000);
-	while (!existsSync(join(shared, "in-flight"))) await delay(50, undefined, { signal: deadline });
+	while (!existsSync(join(workspaceMount, "in-flight"))) await delay(50, undefined, { signal: deadline });
 	execFileSync("podman", ["stop", "--time", "1", container], { timeout: 15_000, stdio: "ignore" });
 	assert.equal(
 		(await submission.wait(withAbortSignal(AbortSignal.timeout(15_000), BACKGROUND_CONTEXT))).status,
@@ -114,14 +118,15 @@ try {
 	const entries = await third.agent.entries();
 	const answer = JSON.stringify(entries);
 	assert.match(answer, /Describe this device/);
-	assert.match(answer, /Confirm the upload is here\./);
+	assert.match(answer, /Confirm the shared note is here\./);
 	assert.match(answer, /Ubuntu 24\.04/);
 	assert.match(answer, /Wait on the device/);
+	assert.ok(answer.includes("[Note](/files/outbox/note.txt)"));
 	assert.ok(entries.filter(UserEntry.is).length >= 5);
 } finally {
 	await third.agent.close();
 }
 
 console.log(
-	"Podman device: remote cwd and upload verified; a mid-command stop and offline reopen reported unavailability, with host state intact and no host fallback",
+	"Podman device: remote cwd and shared /files verified; a mid-command stop and offline reopen reported unavailability, with host state intact and no host fallback",
 );

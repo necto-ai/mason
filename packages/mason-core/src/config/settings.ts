@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { SshDeviceOptions } from "./device.ts";
-import { type MasonExtension, sourceName } from "./events.ts";
+import type { SshDeviceOptions } from "../device/device.ts";
+import { type MasonExtension, sourceName } from "../proactive/events.ts";
 import { defaultHome, home } from "./home.ts";
 import { DEFAULT_MODEL_SETTINGS, modelSettings } from "./models.ts";
 
@@ -87,7 +87,7 @@ async function loadExtensions(dir: string): Promise<MasonExtension[]> {
 				!extension.name.trim()
 			)
 				throw new TypeError("Expected a MasonExtension default export with a non-empty name");
-			for (const key of ["tools", "sections", "hooks", "wraps", "tasks", "services"]) {
+			for (const key of ["tools", "hooks", "wraps", "tasks", "services"]) {
 				const items = extension[key];
 				if (
 					items !== undefined &&
@@ -130,9 +130,18 @@ export async function loadHomeConfig(rootPath = defaultHome(), options: { readon
 	} catch (error) {
 		throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`);
 	}
-	const root = record(parsed, path, ["provider", "model", "thinking", "ssh"]);
+	const root = record(parsed, path, ["provider", "model", "thinking", "ssh", "instructions"]);
 	const model = modelSettings(root, `${path}: `);
 	const ssh = root.ssh === undefined ? undefined : sshSettings(root.ssh, `${path}: `);
+	if (root.instructions !== undefined && typeof root.instructions !== "string")
+		throw new TypeError(`${path}: instructions must be a string`);
+	const instructions = root.instructions;
 	const extensions = options.extensions === true ? await loadExtensions(join(serviceDir, "extensions")) : undefined;
-	return { home: rootPath, model, ...(ssh && { ssh }), ...(extensions && { extensions }) };
+	return {
+		home: rootPath,
+		model,
+		...(ssh && { ssh }),
+		...(instructions !== undefined && { instructions }),
+		...(extensions && { extensions }),
+	};
 }

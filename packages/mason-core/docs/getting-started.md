@@ -34,7 +34,13 @@ To see an extension call an application tool offline instead:
 node --experimental-strip-types examples/custom-tool/main.mts
 ```
 
-Look for `greet returned: Hello, Mason!`. To run the polling example, see [Service events](extensions-and-tools.md#service-events).
+Look for `greet returned: Hello, Mason!`. To run the dream routine example:
+
+```sh
+node --experimental-strip-types examples/dream/main.mts
+```
+
+To run the polling example, see [Service events](extensions-and-tools.md#service-events).
 
 ## Try the terminal example
 
@@ -46,4 +52,4 @@ npm run tui --prefix packages/mason-core
 ```
 
 The TUI uses `~/.mason/tui` unless `MASON_HOME` is set. For embedding in another application, see [Embedding](embedding.md).
-For model and file setup, see [Configuration](configuration.md).
+For model setup, see [Configuration](configuration.md); for the shared file convention, see [Embed Mason](embedding.md#shared-files).

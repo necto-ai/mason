@@ -7,7 +7,7 @@ import {
 } from "@earendil-works/pi-mcp";
 import type { McpTools } from "./tools.ts";
 
-/** Serve only Mason's management tools on a trusted, caller-owned transport. No listener or credentials by default. */
+/** Serve tools on a trusted, caller-owned transport. No listener or credentials by default. */
 export async function serveMason(tools: McpTools, transport: McpTransport) {
 	const closed = new AbortController();
 	let initialized = false;

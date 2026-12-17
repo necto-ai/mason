@@ -9,7 +9,6 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { applyImmutable } from "@earendil-works/chord/delta";
 import { contentText } from "@earendil-works/pi-ai";
 import { type AgentView, createAgent } from "../index.ts";
-import { script } from "./codemode.ts";
 
 async function homeFor(t: TestContext) {
 	const home = await mkdtemp(join(tmpdir(), "mason-status-"));
@@ -44,12 +43,13 @@ test("steer and follow-up enter at different boundaries", { timeout: 15_000 }, a
 				tool_calls: [
 					{
 						index: 0,
-						id: "test-codemode",
+						id: "test-bash",
 						type: "function",
 						function: {
-							name: "codemode",
+							name: "bash",
 							arguments: JSON.stringify({
-								code: 'return (await tools.bash({ command: "echo waiting; while [ ! -e release ]; do sleep 0.05; done", timeout: 10 })).output;',
+								command: "echo waiting; while [ ! -e release ]; do sleep 0.05; done",
+								timeout: 10,
 							}),
 						},
 					},
@@ -140,7 +140,7 @@ test("steer and follow-up enter at different boundaries", { timeout: 15_000 }, a
 		release.resolve();
 		await until(() =>
 			frames.find((view) =>
-				view.docs["pi.live"]?.nestedTools?.some((slot) => slot.name === "bash" && slot.output?.includes("waiting")),
+				view.docs["pi.live"]?.tools?.some((slot) => slot.name === "bash" && slot.output?.includes("waiting")),
 			),
 		);
 		await writeFile(join(home, "agent", "workspace", "release"), "");
@@ -195,7 +195,7 @@ test("a failed submission exposes pi-durable's settlement and watched failure", 
 	const { agent } = await createAgent({
 		home: await homeFor(t),
 		storage: "memory",
-		faux: [script('return (await tools.bash({ command: "pwd" })).output;')],
+		faux: [{ call: "bash", arguments: { command: "pwd" } }],
 	});
 	t.after(() => agent.close());
 	await agent.conversation.configure({ maxTurns: 1 }, context);

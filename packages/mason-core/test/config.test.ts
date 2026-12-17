@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createAgent, loadHomeConfig } from "../index.ts";
-import { ensureHome, home as homePaths } from "../src/home.ts";
-import { catalogPath, connectModels, ensureCatalog } from "../src/models.ts";
-import { DEFAULT_SOUL } from "../src/prompt.ts";
+import { ensureHome, home as homePaths } from "../src/config/home.ts";
+import { catalogPath, connectModels, ensureCatalog } from "../src/config/models.ts";
+import { DEFAULT_SOUL } from "../src/prompt/prompt.ts";
 
 async function withHome(run: (dir: string) => Promise<void>): Promise<void> {
 	const dir = await mkdtemp(join(tmpdir(), "mason-config-"));
@@ -38,10 +38,15 @@ test("settings and the catalog are seeded once and left alone", async () => {
 	});
 });
 
-test("obsolete tool budgets are not silently accepted", async () => {
+test("deployment instructions are optional home configuration text", async () => {
 	await withHome(async (home) => {
-		await writeFile(homePaths(home).settings, JSON.stringify({ tools: { maxDeclared: 12 } }));
-		await assert.rejects(loadHomeConfig(home), /settings\.json: unknown setting "tools"/);
+		const path = homePaths(home).settings;
+		await writeFile(path, JSON.stringify({ instructions: "Use /files for shared files." }));
+		assert.equal((await loadHomeConfig(home)).instructions, "Use /files for shared files.");
+		await writeFile(path, JSON.stringify({ instructions: 7 }));
+		await assert.rejects(loadHomeConfig(home), /settings\.json: instructions must be a string/);
+		await writeFile(path, JSON.stringify({}));
+		assert.equal((await loadHomeConfig(home)).instructions, undefined);
 	});
 });
 
