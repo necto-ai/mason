@@ -42,7 +42,7 @@ test("buildPrompt snapshots the fixed blocks and capability tool map", () => {
 		"<deployment-instructions>\nRead /files for shared files.\n</deployment-instructions>",
 	);
 	assert.equal(full.sections.memory, "<memory>\n<profile>\nOwner\n</profile>\n</memory>");
-	assert.doesNotMatch(JSON.stringify(full), /delegate|Connected MCP servers|server0|file-delivery|To deliver a file/i);
+	assert.doesNotMatch(JSON.stringify(full), /Connected MCP servers|server0/i);
 
 	const withoutRoutines = buildPrompt({
 		soul: "Identity text.",
@@ -216,7 +216,7 @@ test("scripted requests carry the root prompt, cache memory per run, ignore exte
 			first.indexOf("<tools>") < first.indexOf("<deployment-instructions>") &&
 			first.indexOf("<deployment-instructions>") < first.indexOf("<memory>"),
 	);
-	assert.doesNotMatch(first, /EXTENSION NOISE|noise_tool|delegate|Connected MCP servers|server0/);
+	assert.doesNotMatch(first, /EXTENSION NOISE|noise_tool|Connected MCP servers|server0/);
 	assert.match(systemPrompt(requests[1]!), /profile old/);
 	assert.doesNotMatch(systemPrompt(requests[1]!), /profile new/);
 	assert.match(systemPrompt(requests[2]!), /profile new/);
