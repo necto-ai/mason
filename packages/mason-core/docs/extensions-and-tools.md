@@ -82,6 +82,11 @@ Bash starts in the workspace with the due time in `$1` (Unix ms). Print nothing 
 classifier and wake path as any other event source. Use a stable ID for the same observation. No model is called
 for an empty check.
 
+A firing that fails records one durable failure event for its scheduled occurrence, with kind `routine.failure`
+and a safe summary: nonzero exit status, invalid or oversized output, missing script or timeout. Raw stderr and
+script output are never included. Retrying after a failure is a new occurrence and can produce its own failure or
+result; replay after a restart does not duplicate an existing occurrence.
+
 `agent.mcp` is available in-process when routines or the filter are enabled. It exposes only enabled management
 tools. To serve those tools to a trusted MCP client, call `await serveMason(agent.mcp, transport)` with a
 caller-owned Pi `McpTransport` and close the transport before closing Mason. No listener is opened by default.

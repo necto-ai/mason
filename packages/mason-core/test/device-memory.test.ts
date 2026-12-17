@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { type ExecutionEnv, ExecutionError } from "@earendil-works/pi-durable/env";
 import { createAgent, type FauxStep } from "../index.ts";
+import { localDevice } from "../src/device.ts";
+import { deviceMemory, RoutineFailure } from "../src/memory.ts";
 import { type ChatRequest, chatFixture, reply, systemPrompt } from "./chat-fixture.ts";
 
 const root = "..";
@@ -98,3 +101,47 @@ test(
 		}
 	},
 );
+
+test("routine failures classify safely without raw stderr and map missing, output and timeout", async (t) => {
+	const home = await mkdtemp(join(tmpdir(), "mason-routine-failure-"));
+	const workspace = join(home, "agent", "workspace");
+	await mkdir(workspace, { recursive: true });
+	const device = localDevice(workspace);
+	t.after(async () => {
+		device.close();
+		await rm(home, { recursive: true, force: true });
+	});
+	const routines = join(home, "agent", "routines");
+	await mkdir(routines, { recursive: true });
+	await writeFile(join(routines, "bad-exit.sh"), "echo SECRET_STDERR >&2\nexit 7\n");
+	await writeFile(join(routines, "bad-json.sh"), "echo 'not json SECRET'\n");
+	await writeFile(join(routines, "bad-event.sh"), 'echo \'{"id":"x"}\'\n');
+	await writeFile(join(routines, "large.sh"), "python3 -c 'print(\"x\" * 9000)'\n");
+	const memory = deviceMemory(device.env, "..");
+	const reject = async (name: string, reason: string, summary: string) => {
+		await assert.rejects(
+			() => memory.runRoutine(name, 1, context),
+			(error: unknown) =>
+				error instanceof RoutineFailure &&
+				error.reason === reason &&
+				error.summary === summary &&
+				!error.message.includes("SECRET"),
+		);
+	};
+	await reject("missing", "missing", "Script is missing");
+	await reject("bad-exit", "exit", "Exited with status 7");
+	await reject("bad-json", "invalid-output", "Printed output that was not a JSON event");
+	await reject("bad-event", "invalid-output", "Printed an invalid event");
+	await reject("large", "invalid-output", "Printed more than 8192 bytes of output");
+	const timeoutEnv = {
+		exec: async () => ({ ok: false, error: new ExecutionError("timeout", "SECRET_STDERR") }),
+	} as unknown as ExecutionEnv;
+	await assert.rejects(
+		() => deviceMemory(timeoutEnv, "..").runRoutine("slow", 1, context),
+		(error: unknown) =>
+			error instanceof RoutineFailure &&
+			error.reason === "timeout" &&
+			error.summary === "Timed out after 30 seconds" &&
+			!error.message.includes("SECRET"),
+	);
+});

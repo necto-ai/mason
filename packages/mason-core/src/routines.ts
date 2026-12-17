@@ -4,8 +4,8 @@ import { type Conversation, defineDoc } from "@earendil-works/pi-durable";
 import type { Tool } from "@earendil-works/pi-mcp";
 import { compile, int, obj, str } from "@earendil-works/pi-schema";
 import type { EventFilter } from "./event-filter.ts";
-import type { Source } from "./events.ts";
-import type { DeviceMemory } from "./memory.ts";
+import type { ServiceEvent, Source } from "./events.ts";
+import { type DeviceMemory, RoutineFailure } from "./memory.ts";
 import type { McpTools } from "./tools.ts";
 
 type Routine = { name: string; everySeconds: number; next: number };
@@ -66,15 +66,22 @@ export function management(root: () => Conversation, memory: DeviceMemory, routi
 					continue;
 				}
 				if (interrupt.signal.aborted) continue;
-				let failed = false;
+				let outcome: ServiceEvent | RoutineFailure | undefined;
 				try {
-					const event = await memory.runRoutine(due.name, due.next, context);
-					if (event) await emit({ ...event, id: `${due.name}:${event.id}` });
-				} catch {
+					outcome = await memory.runRoutine(due.name, due.next, context);
+				} catch (error) {
 					if (signal.aborted) return;
-					failed = true;
-					console.error(`mason: routine ${due.name} failed`);
+					outcome =
+						error instanceof RoutineFailure
+							? error
+							: new RoutineFailure("unavailable", "Could not run the script");
 				}
+				if (signal.aborted) return;
+				const failed = outcome instanceof RoutineFailure;
+				if (outcome instanceof RoutineFailure) {
+					console.error(`mason: routine ${due.name} failed (${outcome.reason})`);
+					await emit({ id: `${due.name}:failure:${due.next}`, kind: "routine.failure", summary: outcome.summary });
+				} else if (outcome) await emit({ ...outcome, id: `${due.name}:${outcome.id}` });
 				await root().commit(async (tx) => {
 					const item = (await tx.doc(Schedule)).items.find((r) => r.name === due.name && r.next === due.next);
 					if (item) item.next = Date.now() + 1000 * Math.max(item.everySeconds, failed ? 60 : 1);
