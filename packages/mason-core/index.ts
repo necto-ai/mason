@@ -11,7 +11,6 @@ import {
 	type EntryRecord,
 	Harness,
 	type InboxState,
-	LiveDoc,
 	MemoryStorage,
 	type Submission,
 	type TaskId,
@@ -26,8 +25,6 @@ import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device.ts";
 import { createDreaming, dreamTurnLimit, type MasonLiveState } from "./src/dreaming.ts";
 import { type EventFilterOptions, openEventFilter } from "./src/event-filter.ts";
 import { type MasonExtension, sourceName, startEvents } from "./src/events.ts";
-import { type FileOptions, fileLimits, fileStore } from "./src/file-store.ts";
-import { fileTransfer } from "./src/file-transfer.ts";
 import { defaultHome, ensureHome, home as homePaths } from "./src/home.ts";
 import {
 	automaticMaintenance,
@@ -68,8 +65,6 @@ export type { SshDeviceOptions } from "./src/device.ts";
 export type { MasonLiveState as LiveState } from "./src/dreaming.ts";
 export type { EventFilterOptions } from "./src/event-filter.ts";
 export type { MasonExtension, ServiceEvent } from "./src/events.ts";
-export type { FileInfo, FileLink, FileOptions, FileReference, FileUpload, StoredFile } from "./src/file-store.ts";
-export { FileTransferError } from "./src/file-store.ts";
 export { serveMason } from "./src/mcp.ts";
 export type { FauxStep, ModelSettings } from "./src/models.ts";
 export { loadHomeConfig } from "./src/settings.ts";
@@ -85,7 +80,6 @@ export interface AgentOptions {
 	/** Maximum model turns per dream. Defaults to 20. */
 	readonly dreamMaxTurns?: number;
 	readonly maintenance?: MaintenanceOptions;
-	readonly files?: FileOptions;
 	readonly ssh?: SshDeviceOptions;
 	readonly storage?: "sqlite" | "memory";
 	readonly extensions?: readonly MasonExtension[];
@@ -110,7 +104,6 @@ export interface Agent {
 	readonly harness: Harness;
 	readonly mcp?: McpTools;
 	readonly eventJournal?: Pick<Conversation, "entries">;
-	readonly files: Pick<ReturnType<typeof fileStore>, "put" | "get" | "link" | "resolve">;
 	/** Admit input without waiting: steer at the next tool or final boundary, or follow up after the run. */
 	submit(text: string, mode: "followUp" | "steer", context?: Context): Promise<Submission>;
 	entries(limit?: number, context?: Context): Promise<readonly EntryRecord[]>;
@@ -140,7 +133,6 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const settings = modelSettings(options.model);
 	const limits = maintenanceLimits(options.maintenance);
 	const maxTurns = dreamTurnLimit(options.dreamMaxTurns);
-	const transferLimits = fileLimits(options.files);
 	const paths = homePaths(options.home ?? defaultHome(options.name));
 	const device = options.ssh === undefined ? localDevice(paths.workspaceDir) : sshDevice(options.ssh);
 	const memory = deviceMemory(device.env, options.ssh ? "agent" : "..");
@@ -171,8 +163,6 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const dreams = createDreaming({ memory, maxTurns, runtime });
 	const mcpClients = { ...options.mcp, ...(manager && { mason: manager.mcp }) };
 	const mcp = await mcpExtension(mcpClients);
-	const files = fileStore(join(paths.dataDir, "files.sqlite"), transferLimits, options.storage === "memory");
-	const transfer = fileTransfer(files, transferLimits, device.env, (id) => id === root.id);
 	const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
 	const codemode = createCodemodeExtension({
 		sandbox,
@@ -183,7 +173,6 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	});
 	const keepsLoadedTools = options.extensions?.some(declaresSoleModelTool) ?? false;
 	const extensions = [
-		transfer.extension,
 		codemode,
 		deviceTools,
 		mcp,
@@ -215,7 +204,6 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			}
 		}
 	} catch (error) {
-		files.close();
 		device.close();
 		await sandbox.close();
 		throw error;
@@ -244,21 +232,6 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const rootAgent = keepsLoadedTools ? agentConfig : { ...agentConfig, modelTools: null };
 	const root = await harness.root(BACKGROUND_CONTEXT, { agent: rootAgent });
 	await root.commit((tx) => configure(tx, root.id, rootAgent), BACKGROUND_CONTEXT);
-	// Capture completed answers even if their afterRun hook never executes.
-	harness.observeCommits({
-		advance({ changes }) {
-			for (const c of changes)
-				if (
-					c.type === "entry" &&
-					c.value.conversationId === root.id &&
-					changes.some(
-						(s) => s.type === "submission" && s.value.status === "done" && s.value.answer === c.value.id,
-					)
-				)
-					transfer.reserve(c.value);
-		},
-		end() {},
-	});
 	harness.resume();
 	const services = sources.length ? await startEvents(harness, root, sources, memory, filter) : undefined;
 	const agent: Agent = {
@@ -267,16 +240,12 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		harness,
 		eventJournal: services?.journal,
 		mcp: manager?.mcp,
-		files: { put: files.put, get: files.get, link: files.link, resolve: files.resolve },
 		async submit(text, mode, context = BACKGROUND_CONTEXT) {
 			if (mode !== "followUp" && mode !== "steer") throw new TypeError("Expected submission mode followUp or steer");
-			transfer.validate(text, context);
 			return root.submit({ type: "input", content: text, requestId: randomUUID(), whenBusy: mode }, context);
 		},
 		async entries(limit = 50, context = BACKGROUND_CONTEXT) {
-			const { items } = await root.entries({ order: "ascending" }, limit, undefined, context);
-			const run = (await harness.snapshot(LiveDoc, root.id, context))?.run;
-			return items.map((entry) => transfer.project(entry, run));
+			return (await root.entries({ order: "ascending" }, limit, undefined, context)).items;
 		},
 		compact(context = BACKGROUND_CONTEXT) {
 			return root.compact(undefined, context);
@@ -284,15 +253,14 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		dream(context = BACKGROUND_CONTEXT) {
 			return dreams.request(context);
 		},
-		async watch(context = BACKGROUND_CONTEXT) {
-			return transfer.watch(await root.watch(context));
+		watch(context = BACKGROUND_CONTEXT) {
+			return root.watch(context);
 		},
 		async close(context = BACKGROUND_CONTEXT) {
 			await services?.close();
 			try {
 				await harness.close(context);
 			} finally {
-				files.close();
 				device.close();
 				await sandbox.close();
 			}

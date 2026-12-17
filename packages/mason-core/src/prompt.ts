@@ -63,11 +63,6 @@ export function promptExtension(
 			section("soul", async () => (await readHouseFile(paths.soul)) ?? DEFAULT_SOUL, { tag: false }),
 			section("tone", () => TONE),
 			section("cwd", (input) => input.env?.cwd),
-			section("file-delivery", ({ conversationId }) =>
-				conversationId === runtime().root.id
-					? "To deliver a file, write it under out/ and include [file:out/<relative-path>] in your final answer. Use letters, digits, dots, underscores or hyphens in each path segment."
-					: undefined,
-			),
 		],
 	});
 }

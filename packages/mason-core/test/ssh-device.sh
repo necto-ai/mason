@@ -31,7 +31,6 @@ for (( i=0; i<30; i++ )); do
   if ssh -F "$fixture/ssh_config" mason-fixture true 2>/dev/null; then
     # The deploy probe must not install or prune binaries in the operator's real home.
     [[ $(ssh -F "$fixture/ssh_config" mason-fixture 'printf "%s" "$HOME"') == "$fixture/device-home" ]]
-    node ssh-files.mts "$fixture/ssh_config" mason-fixture
     MASON_FIXTURE_OPENSSH="$(command -v ssh)" MASON_SSH_TEST_DUMMY=host-only-fixture-value \
       PATH="$fixture/bin:$PATH" node ssh-device.mts "$fixture" "$port" "$(id -un)"
     if (( $# )); then "$@" "$fixture"; fi
