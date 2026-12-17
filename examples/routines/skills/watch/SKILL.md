@@ -3,7 +3,7 @@ name: watch
 description: Schedule, inspect, or stop a recurring check on this device.
 ---
 
-Find `list_routines` and `set_routine` with `tool_search`. Check existing schedules before adding one.
+Find `list_routines` and `set_routine` with `searchTools()` inside a `codemode` script. Check existing schedules before adding one.
 
 Write `routines/<name>.sh` beside `profile.md`. The script runs in the workspace with the scheduled Unix milliseconds in `$1`. Print nothing when nothing changed. Otherwise print one JSON object, for example:
 

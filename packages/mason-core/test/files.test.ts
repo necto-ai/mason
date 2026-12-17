@@ -9,6 +9,7 @@ import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 import { createAgent, type EntryRecord, type FileTransferError } from "../index.ts";
+import { bash } from "./codemode.ts";
 
 const context = () => ({ ...BACKGROUND_CONTEXT, abortSignal: AbortSignal.timeout(20_000) });
 const bytes = Uint8Array.of(255, 0, 42);
@@ -332,12 +333,7 @@ test("tool results and continued answers do not export; a symlinked out director
 	const intermediate = "Continue [file:out/a]";
 	const { agent } = await createAgent({
 		home,
-		faux: [
-			{ call: "bash", arguments: { command: "printf '[file:out/a]'" } },
-			intermediate,
-			"Done [file:out/a]",
-			"Again [file:out/a]",
-		],
+		faux: [bash("printf '[file:out/a]'"), intermediate, "Done [file:out/a]", "Again [file:out/a]"],
 		extensions: [keepGoing],
 	});
 	try {

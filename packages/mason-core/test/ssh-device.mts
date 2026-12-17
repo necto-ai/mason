@@ -8,6 +8,10 @@ import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/conte
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { createAgent, type FauxStep, type SshDeviceOptions, ToolResultEntry } from "../index.ts";
 import { chatFixture, reply, systemPrompt } from "./chat-fixture.ts";
+import { script } from "./codemode.ts";
+
+const bash = (command: string, options: { readonly timeout?: number } = {}) =>
+	script(`const result = await tools.bash(${JSON.stringify({ command, ...options })}); return result.output;`);
 
 const [fixture, port, user] = process.argv.slice(2);
 assert.ok(fixture && port && user, "Usage: node ssh-device.mts <fixture directory> <port> <user>");
@@ -59,12 +63,7 @@ await chatFixture(
 	host,
 	(body, res) => {
 		prompts.push(systemPrompt(body));
-		reply(
-			res,
-			prompts.length === 2
-				? { call: "bash", arguments: { command: "echo device-updated > agent/profile.md" } }
-				: "ok",
-		);
+		reply(res, prompts.length === 2 ? bash("echo device-updated > agent/profile.md") : "ok");
 	},
 );
 try {
@@ -104,31 +103,27 @@ try {
 	for (const close of cleanup) close();
 }
 
-await run("healthy", ssh, {
-	call: "bash",
-	arguments: {
-		command: 'if printenv MASON_SSH_TEST_DUMMY >/dev/null; then exit 1; fi; printf "%s" "$HOME" > from-device',
-	},
-});
+await run(
+	"healthy",
+	ssh,
+	bash('if printenv MASON_SSH_TEST_DUMMY >/dev/null; then exit 1; fi; printf "%s" "$HOME" > from-device'),
+);
 assert.equal(await readFile(join(ssh.workspaceDir, "from-device"), "utf8"), join(fixture, "device-home"));
 await assert.rejects(readFile(join(fixture, "host-healthy", "agent", "workspace", "from-device")), /ENOENT/);
 assert.match(
-	await run("ordinary-error", ssh, { call: "read_image", arguments: { path: "missing-file.txt" } }),
+	await run("ordinary-error", ssh, script('return await tools.read_image({ path: "missing-file.txt" });')),
 	/no such file/i,
 );
-assert.match(
-	await run("command-timeout", ssh, { call: "bash", arguments: { command: "sleep 3", timeout: 1 } }),
-	/Command timed out/,
-);
+assert.match(await run("command-timeout", ssh, bash("sleep 3", { timeout: 1 })), /Command timed out/);
 
-const refusedSteps: readonly Exclude<FauxStep, string>[] = [
-	{ call: "bash", arguments: { command: "echo must-not-run" } },
-	{ call: "read_image", arguments: { path: "from-device" } },
+const refusedSteps: readonly [string, FauxStep][] = [
+	["bash", bash("echo must-not-run")],
+	["read_image", script('return await tools.read_image({ path: "from-device" });')],
 ];
 for (const name of ["missing", "changed"]) {
 	const device = { ...ssh, knownHostsFile: join(fixture, `${name}_known_hosts`) };
-	for (const step of refusedSteps) {
-		const result = await run(`${name}-${step.call}`, device, step);
+	for (const [label, step] of refusedSteps) {
+		const result = await run(`${name}-${label}`, device, step);
 		assert.match(result, /SSH execution environment unavailable/);
 		assert.doesNotMatch(result, /known_hosts|host key|mason-fixture|127\.0\.0\.1|must-not-run|must-not-write/i);
 	}
@@ -153,7 +148,7 @@ try {
 	const { agent } = await createAgent({
 		home: join(fixture, "host-abort"),
 		ssh: { ...ssh, port: address.port },
-		faux: [{ call: "bash", arguments: { command: "echo must-not-run" } }, "Finished"],
+		faux: [bash("echo must-not-run"), "Finished"],
 		dreaming: false,
 	});
 	try {
@@ -175,7 +170,7 @@ try {
 		await abort;
 		assert.notEqual((await submission.wait(context)).status, "done");
 		const result = JSON.stringify((await agent.entries()).filter(ToolResultEntry.is));
-		assert.match(result, /Tool bash was aborted/);
+		assert.match(result, /aborted/i);
 		assert.doesNotMatch(result, /SSH execution environment unavailable|must-not-run/);
 	} finally {
 		releaseProbe();

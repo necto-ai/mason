@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createAgent, SystemEntry, ToolResultEntry } from "../index.ts";
+import { script } from "./codemode.ts";
 
 test("read_image returns an attachment, never text disguised as an image", async (t) => {
 	const home = await mkdtemp(join(tmpdir(), "mason-image-"));
@@ -12,8 +13,8 @@ test("read_image returns an attachment, never text disguised as an image", async
 		home,
 		storage: "memory",
 		faux: [
-			{ call: "read_image", arguments: { path: "text.png" } },
-			{ call: "read_image", arguments: { path: "image.png" } },
+			script('return await tools.read_image({ path: "text.png" });'),
+			script('const r = await tools.read_image({ path: "image.png" }); image(r); return "ok";'),
 			"done",
 		],
 	});
@@ -33,10 +34,10 @@ test("read_image returns an attachment, never text disguised as an image", async
 	const [bad, ok] = (await agent.entries()).filter(ToolResultEntry.is).map((e) => e.model?.[0]);
 	assert.ok(bad?.role === "toolResult" && bad.isError);
 	assert.doesNotMatch(JSON.stringify(bad), /not image data/);
-	assert.ok(ok?.role === "toolResult" && ok.content.some((c) => c.type === "image"));
+	assert.ok(ok?.role === "toolResult" && !ok.isError && ok.content.some((c) => c.type === "image"));
 });
 
-test("the MCP prompt shows a bounded server list, not schemas; discovery persists across restart", async (t) => {
+test("the MCP prompt shows a bounded server list, not schemas; discovery needs no load step", async (t) => {
 	const home = await mkdtemp(join(tmpdir(), "mason-mcp-"));
 	t.after(() => rm(home, { recursive: true, force: true }));
 	const mcp = Object.fromEntries(
@@ -56,26 +57,39 @@ test("the MCP prompt shows a bounded server list, not schemas; discovery persist
 	let { agent } = await createAgent({
 		home,
 		mcp,
-		faux: [{ call: "tool_search", arguments: { query: name, limit: 1 } }, { call: name, arguments: {} }, "found"],
+		faux: [
+			script(
+				`const found = await searchTools(${JSON.stringify(name)}, { limit: 1 });\n` +
+					`if (!found.some((t) => t.name === ${JSON.stringify(name)})) throw new Error("tool not discoverable");\n` +
+					'const namespace = await describeNamespace("mcp__server9");\n' +
+					'if (!namespace || namespace.tools.length !== 1) throw new Error("namespace missing");\n' +
+					`return await tools[${JSON.stringify(name)}]({});`,
+			),
+			"found",
+		],
 	});
 	try {
 		const initial = await agent.conversation.agent(context);
 		assert.deepEqual(
 			initial.tools.map((t) => t.name),
-			["bash", "read_image", "tool_search"],
+			["codemode"],
 		);
 		assert.deepEqual(
 			initial.deferred.map((t) => t.name),
-			[...Object.keys(mcp).map((s) => `mcp__${s}__lookup`), "delegate"],
+			["bash", "read_image", ...Object.keys(mcp).map((s) => `mcp__${s}__lookup`), "delegate"],
 		);
 		await (await agent.submit("Look up the record", "followUp")).wait(context);
 		const entries = await agent.entries();
 		const first = entries.find(SystemEntry.is)?.model?.[0];
 		assert.equal(first?.role, "system");
-		assert.match(first.sections?.tools ?? "", /11 deferred tools/);
+		assert.match(first.sections?.tools ?? "", /13 deferred tools/);
 		assert.match(first.sections?.tools ?? "", /server0.*server7 and 2 more/);
 		assert.doesNotMatch(JSON.stringify(first), /server9|lookup record/);
 		assert.match(JSON.stringify(entries.filter(ToolResultEntry.is)), /record from 9/);
+		assert.deepEqual(
+			(await agent.conversation.agent(context)).tools.map((t) => t.name),
+			["codemode"],
+		);
 	} finally {
 		await agent.close();
 	}
@@ -83,7 +97,7 @@ test("the MCP prompt shows a bounded server list, not schemas; discovery persist
 	try {
 		assert.deepEqual(
 			(await agent.conversation.agent(context)).tools.map((t) => t.name),
-			["bash", "read_image", "tool_search", name],
+			["codemode"],
 		);
 	} finally {
 		await agent.close();

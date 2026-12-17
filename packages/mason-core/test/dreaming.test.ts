@@ -12,17 +12,15 @@ import type { AgentView } from "../index.ts";
 import { type Agent, createAgent, type FauxStep, ToolResultEntry, UserEntry } from "../index.ts";
 import { maintenanceLimits, maintenancePolicy } from "../src/maintenance.ts";
 import { chatFixture, reply } from "./chat-fixture.ts";
+import { bash, script } from "./codemode.ts";
 
 const profile = "Their boats have an oak keel.\n";
 const skill = "---\nname: caulk\ndescription: Caulking the hull\n---\nUse oakum.\n";
-const read = (n: number): FauxStep => ({ call: "bash", arguments: { command: `cat evidence-${n}.md` } });
+const read = (n: number): FauxStep => bash(`cat evidence-${n}.md`);
 const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 const save = (path: string, content: string): FauxStep => {
 	const directory = path.includes("/") ? `../${path.slice(0, path.lastIndexOf("/"))}` : "../";
-	return {
-		call: "bash",
-		arguments: { command: `mkdir -p ${directory} && printf '%s' ${shellQuote(content)} > ../${path}` },
-	};
+	return bash(`mkdir -p ${directory} && printf '%s' ${shellQuote(content)} > ../${path}`);
 };
 const dreams = async (agent: Agent) => (await agent.entries(200)).filter((entry) => entry.kind === "mason.dream");
 const memoryPath = (home: string, ...segments: string[]) => join(home, "agent", ...segments);
@@ -272,11 +270,10 @@ test("close after the write resumes the same dream and commits it once", { timeo
 		assert.equal(requests, 3);
 		for (const body of bodies.slice(0, 3)) {
 			const { tools, messages } = JSON.parse(body);
-			assert.deepEqual(tools.map((tool: { function: { name: string } }) => tool.function.name).sort(), [
-				"bash",
-				"read_image",
-				"tool_search",
-			]);
+			assert.deepEqual(
+				tools.map((tool: { function: { name: string } }) => tool.function.name),
+				["codemode"],
+			);
 			assert.match(JSON.stringify(messages), /Dream about this person's Mason memory/);
 		}
 	} finally {
@@ -420,7 +417,7 @@ test("automatic dream and compaction run in order before queued input", { timeou
 });
 
 test(
-	"a manual dream waits for the current tool round, inherits discoveries and runs before a queued message",
+	"a manual dream waits for the current tool round, inherits tools and runs before a queued message",
 	{ timeout: 10000 },
 	async (t) => {
 		const home = await mkdtemp(join(tmpdir(), "mason-order-"));
@@ -443,8 +440,7 @@ test(
 				},
 			},
 			faux: [
-				{ call: "tool_search", arguments: { query: tool, limit: 1 } },
-				...Array.from({ length: 4 }, () => ({ call: tool, arguments: {} })),
+				...Array.from({ length: 5 }, () => script(`return await tools[${JSON.stringify(tool)}]({});`)),
 				"foreground finished",
 				save("profile.md", profile),
 				"internal maintenance",

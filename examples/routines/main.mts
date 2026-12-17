@@ -4,29 +4,35 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createAgent } from "../../packages/mason-core/index.ts";
+import { createAgent, type FauxStep } from "../../packages/mason-core/index.ts";
 
+const bash = (command: string): FauxStep => ({
+	call: "codemode",
+	arguments: {
+		code: `const result = await tools.bash(${JSON.stringify({ command })});
+if (result.exitCode !== 0) throw new Error(result.output || "bash failed");
+return result.output;`,
+	},
+});
 const home = await mkdtemp(join(tmpdir(), "mason-routines-"));
 try {
 	await cp(new URL("./skills", import.meta.url), join(home, "agent", "skills"), { recursive: true });
-	const { agent } = await createAgent({
-		home,
-		routines: true,
-		faux: [
-			{ call: "bash", arguments: { command: "cat ../skills/watch/SKILL.md" } },
-			{
-				call: "bash",
-				arguments: {
-					command: `mkdir -p ../routines && cat > ../routines/invoices.sh <<'SCRIPT'
+	const script = `mkdir -p ../routines && cat > ../routines/invoices.sh <<'SCRIPT'
 if test -f paid; then
   echo '{"id":"invoice-374-paid","kind":"invoice","summary":"Invoice 374 was paid"}'
 fi
 SCRIPT
-touch paid`,
-				},
+touch paid`;
+	const { agent } = await createAgent({
+		home,
+		routines: true,
+		faux: [
+			bash("cat ../skills/watch/SKILL.md"),
+			bash(script),
+			{
+				call: "codemode",
+				arguments: { code: 'return await tools.mcp__mason__set_routine({ name: "invoices", everySeconds: 60 });' },
 			},
-			{ call: "tool_search", arguments: { query: "set_routine" } },
-			{ call: "mcp__mason__set_routine", arguments: { name: "invoices", everySeconds: 60 } },
 			"Watching invoices.",
 			"Invoice 374 was paid.",
 		],

@@ -8,6 +8,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { McpClient } from "@earendil-works/pi-mcp";
 import { createInMemoryTransportPair } from "@earendil-works/pi-mcp/testing";
 import { createAgent, serveMason, ToolResultEntry } from "../index.ts";
+import { bash, script } from "./codemode.ts";
 
 test(
 	"an opt-in device watcher survives restart and routes its event through the journal once",
@@ -24,16 +25,10 @@ test(
 		let { agent } = await createAgent({
 			...options,
 			faux: [
-				{
-					call: "bash",
-					arguments: {
-						command: `mkdir -p ../routines && cat > ../routines/invoices.sh <<'SCRIPT'
+				bash(`mkdir -p ../routines && cat > ../routines/invoices.sh <<'SCRIPT'
 if test -f paid; then echo '{"id":"paid-1","kind":"invoice","summary":"Invoice paid"}'; fi
-SCRIPT`,
-					},
-				},
-				{ call: "tool_search", arguments: { query: "set_routine" } },
-				{ call: "mcp__mason__set_routine", arguments: { name: "invoices", everySeconds: 1 } },
+SCRIPT`),
+				script('return await tools.mcp__mason__set_routine({ name: "invoices", everySeconds: 1 });'),
 				"Ready.",
 			],
 		});
@@ -49,7 +44,7 @@ SCRIPT`,
 		}
 		({ agent } = await createAgent({
 			...options,
-			faux: [{ call: "bash", arguments: { command: "touch paid" } }, "Paid.", "Noted."],
+			faux: [bash("touch paid"), "Paid.", "Noted."],
 		}));
 		try {
 			await (await agent.submit("Mark it paid", "followUp")).wait(context);
@@ -100,15 +95,10 @@ test("a failed routine emits one safe failure receipt across reopen", { timeout:
 	let { agent } = await createAgent({
 		...options,
 		faux: [
-			{
-				call: "bash",
-				arguments: {
-					command:
-						"mkdir -p ../routines && printf '#!/bin/sh\\necho SECRET_STDERR >&2\\nexit 7\\n' > ../routines/broken.sh",
-				},
-			},
-			{ call: "tool_search", arguments: { query: "set_routine" } },
-			{ call: "mcp__mason__set_routine", arguments: { name: "broken", everySeconds: 1 } },
+			bash(
+				"mkdir -p ../routines && printf '#!/bin/sh\\necho SECRET_STDERR >&2\\nexit 7\\n' > ../routines/broken.sh",
+			),
+			script('return await tools.mcp__mason__set_routine({ name: "broken", everySeconds: 1 });'),
 			"Ready.",
 		],
 	});

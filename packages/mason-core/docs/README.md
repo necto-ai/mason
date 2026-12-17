@@ -14,7 +14,7 @@ live state. Its conversation resumes from the same home when you reopen it.
 ## What do you want to build?
 
 - [Embed an agent](embedding.md) in your application.
-- [Configure a model, home, or tool budget](configuration.md).
+- [Configure a model, home, or tool discovery](configuration.md).
 - [Give the agent your application's tools](extensions-and-tools.md).
 - [Wake the agent from a service event](extensions-and-tools.md#service-events).
 

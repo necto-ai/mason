@@ -1,17 +1,20 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
+import type { TaskId } from "@earendil-works/pi-durable";
 import { matchesKey, Text, type TuiMainScreen } from "@earendil-works/pi-tui";
-import type { Agent, AgentView, ConversationId, LiveState } from "../../packages/mason-core/index.ts";
+import type { Agent, AgentView, LiveState } from "../../packages/mason-core/index.ts";
+
+type DelegateSlot = { readonly taskId?: TaskId; readonly status: string };
 
 // Sequential foreground delegation has one active slot. Inspect it without redirecting chat input.
 export function helperPanel(tui: Pick<TuiMainScreen, "addChild" | "addInputListener" | "requestRender">, agent: Agent) {
 	const row = new Text("", 1, 0);
 	tui.addChild(row);
 	let selected: AbortController | undefined;
-	let current: NonNullable<LiveState["tools"]>[number] | undefined;
+	let current: DelegateSlot | undefined;
 	function show(detail = "") {
 		const controls = `Ctrl+O ${selected ? "hide" : "inspect"} · Ctrl+X stop`;
-		row.setText(current ? `delegate #${current.taskId} · ${current.status} · ${controls}${detail}` : "");
+		row.setText(current?.taskId ? `delegate #${current.taskId} · ${current.status} · ${controls}${detail}` : "");
 		tui.requestRender();
 	}
 	function hide() {
@@ -19,8 +22,15 @@ export function helperPanel(tui: Pick<TuiMainScreen, "addChild" | "addInputListe
 		selected = undefined;
 		show();
 	}
-	async function open(id: ConversationId, signal: AbortSignal) {
+	async function open(taskId: TaskId, signal: AbortSignal) {
 		const ctx = withAbortSignal(signal, BACKGROUND_CONTEXT);
+		const { items } = await agent.harness.commit((tx) => tx.scanConversations({ ownerTaskId: taskId }, 1), ctx);
+		const id = items[0]?.id;
+		if (id === undefined) {
+			hide();
+			show(" · helper not ready");
+			return;
+		}
 		const watch = await (await agent.harness.conversation(id, ctx))?.watch(ctx);
 		if (!watch) return;
 		function render({ docs, entries }: AgentView) {
@@ -40,16 +50,16 @@ export function helperPanel(tui: Pick<TuiMainScreen, "addChild" | "addInputListe
 		});
 	}
 	tui.addInputListener((data) => {
-		if (!current?.taskId) return;
+		const taskId = current?.taskId;
+		if (!taskId) return;
 		if (matchesKey(data, "ctrl+x"))
-			void agent.harness.abortTask(current.taskId, BACKGROUND_CONTEXT).catch(() => show(" · stop failed"));
+			void agent.harness.abortTask(taskId, BACKGROUND_CONTEXT).catch(() => show(" · stop failed"));
 		else if (matchesKey(data, "ctrl+o")) {
 			if (selected) hide();
 			else {
 				selected = new AbortController();
 				const { signal } = selected;
-				const { conversationId } = current.details as { conversationId: ConversationId };
-				void open(conversationId, signal).catch(() => {
+				void open(taskId, signal).catch(() => {
 					if (!signal.aborted) show(" · helper unavailable");
 				});
 			}
@@ -57,10 +67,12 @@ export function helperPanel(tui: Pick<TuiMainScreen, "addChild" | "addInputListe
 		return { consume: true };
 	});
 	return (view: AgentView) => {
-		const calls = view.docs["pi.live"]?.tools;
-		const slot = calls?.find((s) => s.name === "delegate" && s.status === "running" && s.details);
+		const live: LiveState | undefined = view.docs["pi.live"];
+		const slot = [...(live?.tools ?? []), ...(live?.nestedTools ?? [])].find(
+			(candidate) => candidate.name === "delegate" && candidate.status === "running",
+		);
 		if (slot?.taskId === current?.taskId) return;
-		current = slot;
+		current = slot?.taskId === undefined ? undefined : { taskId: slot.taskId, status: slot.status };
 		hide();
 	};
 }

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import {
 	type Conversation,
 	type ConversationId,
@@ -14,9 +15,11 @@ import {
 	MemoryStorage,
 	type Submission,
 	type TaskId,
+	type ToolRegistration,
 	type UsageState,
 	type WatchHandle,
 } from "@earendil-works/pi-durable";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { delegate } from "./src/delegate.ts";
 import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device.ts";
@@ -117,6 +120,22 @@ export interface Agent {
 	close(context?: Context): Promise<void>;
 }
 
+function canBeCalledFromTools(tool: ToolRegistration) {
+	return tool.callers === undefined || tool.callers.includes("tools");
+}
+
+function declaresSoleModelTool(extension: MasonExtension) {
+	const tools = extension.tools ?? [];
+	const [tool] = tools;
+	return (
+		tools.length === 1 &&
+		tool !== undefined &&
+		!canBeCalledFromTools(tool) &&
+		tool.replay === "safe" &&
+		tool.name.replaceAll("_", "-") === extension.name
+	);
+}
+
 export async function createAgent(options: AgentOptions = {}): Promise<{ agent: Agent; settings: ModelSettings }> {
 	const settings = modelSettings(options.model);
 	const limits = maintenanceLimits(options.maintenance);
@@ -150,16 +169,29 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const registry = createRegistry();
 	const runtime = () => ({ root, harness });
 	const dreams = createDreaming({ memory, maxTurns, runtime });
-	const mcp = await mcpExtension({ ...options.mcp, ...(manager && { mason: manager.mcp }) });
+	const mcpClients = { ...options.mcp, ...(manager && { mason: manager.mcp }) };
+	const mcp = await mcpExtension(mcpClients);
 	const files = fileStore(join(paths.dataDir, "files.sqlite"), transferLimits, options.storage === "memory");
 	const transfer = fileTransfer(files, transferLimits, device.env, (id) => id === root.id);
+	const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
+	const codemode = createCodemodeExtension({
+		sandbox,
+		models: false,
+		namespaces: Object.keys(mcpClients)
+			.sort()
+			.map((name) => ({ name: `mcp__${name}`, prefix: `mcp__${name}__` })),
+	});
+	const keepsLoadedTools = options.extensions?.some(declaresSoleModelTool) ?? false;
 	const extensions = [
 		transfer.extension,
+		codemode,
 		deviceTools,
 		mcp,
 		...[...(options.extensions ?? []), delegate].map((extension) => ({
 			...extension,
-			tools: extension.tools?.map((tool) => ({ ...tool, deferred: true as const })),
+			tools: extension.tools?.map((tool) =>
+				declaresSoleModelTool(extension) ? tool : { ...tool, deferred: true as const },
+			),
 		})),
 		dreams.extension,
 		promptExtension(paths, memory, runtime),
@@ -185,6 +217,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	} catch (error) {
 		files.close();
 		device.close();
+		await sandbox.close();
 		throw error;
 	}
 	const storage =
@@ -208,8 +241,9 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	);
 
 	const agentConfig = { model: ref, cwd: device.env.cwd, thinkingLevel: settings.thinking };
-	const root = await harness.root(BACKGROUND_CONTEXT, { agent: agentConfig });
-	await root.commit((tx) => configure(tx, root.id, agentConfig), BACKGROUND_CONTEXT);
+	const rootAgent = keepsLoadedTools ? agentConfig : { ...agentConfig, modelTools: null };
+	const root = await harness.root(BACKGROUND_CONTEXT, { agent: rootAgent });
+	await root.commit((tx) => configure(tx, root.id, rootAgent), BACKGROUND_CONTEXT);
 	// Capture completed answers even if their afterRun hook never executes.
 	harness.observeCommits({
 		advance({ changes }) {
@@ -260,6 +294,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			} finally {
 				files.close();
 				device.close();
+				await sandbox.close();
 			}
 		},
 	};

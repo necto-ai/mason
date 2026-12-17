@@ -89,9 +89,10 @@ are omitted. There is no separate user invocation path. Bash can still read the 
 
 ## Tools
 
-A fresh conversation declares only `bash`, `read_image` and `tool_search`. Bash handles text and commands;
-`read_image` returns a JPEG, PNG, GIF or WebP attachment on the same device, never text. Pi's native search loads
-matching tools for the next request. Loaded tools can persist on the same conversation after a restart. See
+A fresh conversation declares only `codemode`. Bash, image reads, MCP servers, device routines, extension tools and
+`delegate` are deferred: the model finds them with `searchTools()` inside a codemode script and calls them as
+`await tools.<name>(args)`, without loading them into its declared list. Bash handles text and commands;
+`read_image` returns a JPEG, PNG, GIF or WebP attachment on the same device, never text. See
 [tool discovery](extensions-and-tools.md#tool-discovery) for external MCP servers and device routines.
 
 **Upgrading from v0.2:** remove `tools.maxDeclared` (including the `tools` block in settings) and `visibleTools`.
@@ -102,11 +103,12 @@ device `agent/` once and verify them before retiring the old copy. Do not copy c
 
 ### Foreground delegation
 
-`delegate` is discoverable through `tool_search`. It runs sequentially in the parent turn. The child uses the
-parent's model and device with a fixed prompt and the three initial tools. It has no parent integrations or recursive
-`delegate`. The limit is 20 model turns; hitting it returns `turn_limit` to the parent. Stopping the parent stops the
-child and waits for it to be idle. Replay reuses the call's child and request rather than posting the task again;
-this is not an exactly-once guarantee for the child tools' side effects.
+`delegate` is deferred like other tools: find it with `searchTools()` and call it from a codemode script. It runs
+sequentially in the parent turn. The child uses the parent's model and device with a fixed prompt and Bash and
+`read_image` directly. It has no parent integrations or recursive `delegate`. The limit is 20 model turns; hitting it
+returns `turn_limit` to the parent. Stopping the parent stops the child and waits for it to be idle. Replay reuses the
+call's child and request rather than posting the task again; this is not an exactly-once guarantee for the child
+tools' side effects.
 
 The workspace is not an OS sandbox: the child uses the existing device permissions, including the coding shell's
 filesystem access. For isolation, arrange the device account and mounts accordingly.

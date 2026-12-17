@@ -12,7 +12,6 @@ const delegateTool = defineTool({
 	name: "delegate",
 	description: "Run one self-contained task in a foreground child conversation and return its report.",
 	parameters: obj({ task: str({ minLength: 1 }) }),
-	callers: ["model"],
 	executionMode: "sequential",
 	replay: "safe",
 	async execute({ task }, api, context) {
@@ -23,7 +22,7 @@ const delegateTool = defineTool({
 			await configure(tx, child.id, {
 				extensions: [deviceTools],
 				tools: null,
-				modelTools: null,
+				modelTools: deviceTools.tools ?? null,
 				instructions,
 				maxTurns: 20,
 			});
@@ -57,10 +56,9 @@ export const delegate = defineExtension({
 	tools: [delegateTool],
 	sections: [
 		section("delegation", ({ agent }) => {
-			const loaded = agent.tools.some((t) => t.name === "delegate");
-			if (!loaded && !agent.deferred.some((t) => t.name === "delegate")) return;
-			const action = loaded ? "Use delegate" : "Use tool_search to find delegate";
-			return `${action} for self-contained workspace tasks involving bulk reading, long investigations or more than five tool calls. Give the objective, report format and constraints. Only the final report returns. Keep decisions and external actions here. Do not retry a stopped helper without asking.`;
+			if (!agent.tools.some((t) => t.name === "delegate") && !agent.deferred.some((t) => t.name === "delegate"))
+				return;
+			return "Use codemode to call delegate for self-contained workspace tasks involving bulk reading, long investigations or more than five tool calls. Give the objective, report format and constraints. Only the final report returns. Keep decisions and external actions here. Do not retry a stopped helper without asking.";
 		}),
 	],
 });

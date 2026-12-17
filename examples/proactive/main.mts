@@ -42,8 +42,12 @@ const { agent } = await createAgent({
 		},
 	},
 	faux: [
-		{ call: "tool_search", arguments: { query: "mcp__calendar__lookup" } },
-		{ call: "mcp__calendar__lookup", arguments: {} },
+		{
+			call: "codemode",
+			arguments: {
+				code: `const found = await searchTools("mcp__calendar__lookup"); if (!found.some((tool) => tool.name === "mcp__calendar__lookup")) throw new Error("lookup not discoverable"); return await tools.mcp__calendar__lookup({});`,
+			},
+		},
 		"The calendar says room B.",
 		"",
 		"The tour moved to 11:00.",
@@ -69,16 +73,12 @@ try {
 			answered.resolve();
 		}
 	});
-	const ask = async (text: string) => {
-		await (await agent.submit(text, "followUp")).wait(context);
-		await answered.promise;
+	const next = async (pending: Promise<unknown>) => {
+		await Promise.all([pending, answered.promise]);
 		answered = Promise.withResolvers<void>();
 	};
-	const event = async (id: string, summary: string) => {
-		await emit({ id, kind: "update", summary });
-		await answered.promise;
-		answered = Promise.withResolvers<void>();
-	};
+	const ask = (text: string) => next(agent.submit(text, "followUp").then((submission) => submission.wait(context)));
+	const event = (id: string, summary: string) => next(emit({ id, kind: "update", summary }));
 	await ask("Which room is the tour in?");
 	assert.equal(lookups, 1);
 	assert.match(notifications.shift()!, /room B/);

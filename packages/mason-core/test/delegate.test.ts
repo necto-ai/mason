@@ -15,6 +15,7 @@ import { obj } from "@earendil-works/pi-schema";
 import type { Component, TuiInputListener } from "@earendil-works/pi-tui";
 import { helperPanel } from "../../../examples/delegate/panel.mts";
 import { type Agent, type ConversationId, createAgent, type FauxStep, ToolResultEntry, UserEntry } from "../index.ts";
+import { script } from "./codemode.ts";
 
 const context = () => ({ ...BACKGROUND_CONTEXT, abortSignal: AbortSignal.timeout(15_000) });
 const task = "Inspect the fixture";
@@ -22,7 +23,8 @@ const call = (name: string, args: Extract<FauxStep, object>["arguments"]): FauxS
 	call: name,
 	arguments: args,
 });
-const delegate = call("delegate", { task });
+const delegateCode = `return await tools.delegate(${JSON.stringify({ task })});`;
+const delegate = script(delegateCode);
 const workspace = (home: string) => join(home, "agent", "workspace");
 
 async function fixture(t: TestContext) {
@@ -33,19 +35,21 @@ async function fixture(t: TestContext) {
 
 async function report(agent: Agent) {
 	const entry = (await agent.entries()).find(
-		(e) => ToolResultEntry.is(e) && e.model?.[0]?.role === "toolResult" && e.model[0].toolName === "delegate",
+		(e) => ToolResultEntry.is(e) && e.model?.[0]?.role === "toolResult" && e.model[0].toolName === "codemode",
 	);
 	const message = entry?.model?.[0];
 	assert.equal(message?.role, "toolResult");
 	assert.equal(message.isError, false);
-	assert.ok(message.details && typeof message.details === "object" && "conversationId" in message.details);
-	const id = message.details.conversationId as ConversationId;
+	const { items: owned } = await agent.harness.commit(
+		(tx) => tx.scanConversations({ ownerConversationId: agent.id }, 10),
+		context(),
+	);
+	assert.equal(owned.length, 1);
+	const { id, owner } = owned[0]!;
+	assert.equal(owner?.conversationId, agent.id);
+	const ownerTaskId = owner.taskId;
 	const child = await agent.harness.conversation(id, context());
 	assert.ok(child);
-	const ownerTaskId = entry?.byTaskId;
-	assert.ok(ownerTaskId);
-	const { items: owned } = await agent.harness.commit((tx) => tx.scanConversations({ ownerTaskId }, 10), context());
-	assert.deepEqual(owned, [{ id, owner: { conversationId: agent.id, taskId: ownerTaskId } }]);
 	const requestId = `delegate:${ownerTaskId}`;
 	const input = await agent.harness.commit((tx) => tx.submissionByRequest(id, requestId), context());
 	assert.ok(input);
@@ -54,7 +58,8 @@ async function report(agent: Agent) {
 	assert.equal(user.length, 1);
 	assert.equal(user[0]?.model?.[0]?.role, "user");
 	assert.equal(user[0].model[0].content, task);
-	return { child, entries, input, text: contentText(message.content) };
+	const text = message.content.filter((part) => part.type === "text").at(-1)?.text ?? "";
+	return { child, entries, input, text };
 }
 
 const privateExtension = defineExtension({
@@ -78,10 +83,9 @@ test("delegate waits for a bounded report from an inspectable child with only st
 		storage: "memory",
 		extensions: [privateExtension],
 		faux: [
-			call("tool_search", { query: "delegate" }),
 			delegate,
 			call("bash", { command: "cat fixture.txt" }),
-			delegate,
+			call("delegate", { task }),
 			answer,
 			"parent final",
 		],
@@ -107,7 +111,7 @@ test("delegate waits for a bounded report from an inspectable child with only st
 		assert.equal(refused?.model?.[0]?.role, "toolResult");
 		assert.equal(refused.model[0].isError, true);
 		const config = await child.child.agent(context());
-		assert.deepEqual(config.tools.map((tool) => tool.name).sort(), ["bash", "read_image", "tool_search"]);
+		assert.deepEqual(config.tools.map((tool) => tool.name).sort(), ["bash", "read_image"]);
 		assert.deepEqual(
 			config.sections.map((s) => s.key),
 			["instructions"],
@@ -126,12 +130,7 @@ test("the default turn limit becomes a child report, not a parent failure", asyn
 	const { agent } = await createAgent({
 		home,
 		storage: "memory",
-		faux: [
-			call("tool_search", { query: "delegate" }),
-			delegate,
-			...Array.from({ length: 20 }, () => call("not_a_tool", {})),
-			"parent continued",
-		],
+		faux: [delegate, ...Array.from({ length: 20 }, () => call("not_a_tool", {})), "parent continued"],
 	});
 	try {
 		assert.equal((await (await agent.submit("Hand off", "followUp")).wait(context())).status, "done");
@@ -150,7 +149,7 @@ test("a child without text returns a report and the parent continues", async (t)
 	const { agent } = await createAgent({
 		home,
 		storage: "memory",
-		faux: [call("tool_search", { query: "delegate" }), delegate, "", "parent continued"],
+		faux: [delegate, "", "parent continued"],
 	});
 	try {
 		assert.equal((await (await agent.submit("Hand off", "followUp")).wait(context())).status, "done");
@@ -165,8 +164,7 @@ test("a failed child model is reported without forwarding its diagnostic to the 
 	const home = await fixture(t);
 	const provider = fauxProvider();
 	provider.setResponses([
-		fauxAssistantMessage(fauxToolCall("tool_search", { query: "delegate" }), { stopReason: "toolUse" }),
-		fauxAssistantMessage(fauxToolCall("delegate", { task }), { stopReason: "toolUse" }),
+		fauxAssistantMessage(fauxToolCall("codemode", { code: delegateCode }), { stopReason: "toolUse" }),
 		fauxAssistantMessage("", { stopReason: "error", errorMessage: "private provider diagnostic" }),
 		fauxAssistantMessage("parent continued"),
 	]);
@@ -206,11 +204,7 @@ test("parent abort waits for the running child to settle", async (t) => {
 	const { agent } = await createAgent({
 		home,
 		storage: "memory",
-		faux: [
-			call("tool_search", { query: "delegate" }),
-			delegate,
-			call("bash", { command: "printf ready > child-ready; exec sleep 60" }),
-		],
+		faux: [delegate, call("bash", { command: "printf ready > child-ready; exec sleep 60" })],
 	});
 	try {
 		const ctx = context();
@@ -277,12 +271,12 @@ test("the parent delegates bounded investigations; the child gets a report contr
 	const { agent } = await createAgent({
 		home,
 		storage: "memory",
-		faux: [call("tool_search", { query: "delegate" }), delegate, "TL;DR: No changes.", "done"],
+		faux: [delegate, "TL;DR: No changes.", "done"],
 	});
 	t.after(() => agent.close());
 	await (await agent.submit("Review the workspace", "followUp")).wait(context());
 	const messages = JSON.stringify((await agent.conversation.context(context())).messages);
-	assert.match(messages, /tool_search.*delegate.*bulk reading.*tool calls/i);
+	assert.match(messages, /codemode.*delegate.*bulk reading.*tool calls/i);
 	assert.match(messages, /objective.*format.*constraints/i);
 	const { child } = await report(agent);
 	const prompt = (await child.agent(context())).instructions!;
@@ -296,12 +290,7 @@ test("a client can enter and stop only the active helper while the parent contin
 	const { agent } = await createAgent({
 		home,
 		storage: "memory",
-		faux: [
-			call("tool_search", { query: "delegate" }),
-			delegate,
-			call("bash", { command: "echo child-only-detail; exec sleep 60" }),
-			"parent continued",
-		],
+		faux: [delegate, call("bash", { command: "echo child-only-detail; exec sleep 60" }), "parent continued"],
 	});
 	t.after(() => agent.close());
 	const ctx = context();
@@ -328,16 +317,21 @@ test("a client can enter and stop only the active helper while the parent contin
 	});
 	const submission = await agent.submit("Inspect the fixture", "followUp");
 	await t.waitFor(() => assert.match(screen(), /delegate #\d+.*running.*inspect.*stop/));
-	const slot = watch.value.docs["pi.live"]!.tools!.find((s) => s.name === "delegate")!;
+	const slot = watch.value.docs["pi.live"]!.nestedTools!.find((s) => s.name === "delegate")!;
 	const graph = await agent.harness.watchTaskGraph(ctx);
-	const task = graph.value.tasks[slot.taskId!];
+	const task = graph.value.tasks[slot.taskId];
+	const { items: owned } = await agent.harness.commit(
+		(tx) => tx.scanConversations({ ownerTaskId: slot.taskId }, 1),
+		ctx,
+	);
+	const childId = owned[0]!.id;
 	assert.equal(task?.kind, "pi.tool");
-	assert.deepEqual(task?.conversations, [(slot.details as { conversationId: ConversationId }).conversationId]);
+	assert.deepEqual(task?.conversations, [childId]);
 	await graph.stop();
 	assert.doesNotMatch(screen(), /child-only-detail/);
 	assert.deepEqual(key("\x0f"), { consume: true });
 	await t.waitFor(() => assert.match(screen(), /bash: .*child-only-detail/));
-	assert.match(screen(), new RegExp(`Helper conversation ${task!.conversations[0]}`));
+	assert.match(screen(), new RegExp(`Helper conversation ${childId}`));
 	key("\x0f");
 	assert.doesNotMatch(screen(), /child-only-detail/);
 	assert.deepEqual(key("\x18"), { consume: true });
