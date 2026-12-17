@@ -306,9 +306,15 @@ export class ProofStore {
 	updateRun(id: string, patch: Partial<RunRecord>): void {
 		const fields: string[] = [];
 		const values: (string | number | null)[] = [];
-		const add = (column: string, value: string | number | null | undefined) => {
+		const add = (column: string, value: unknown) => {
 			fields.push(`${column} = ?`);
-			values.push(value ?? null);
+			values.push(
+				value === undefined || value === null
+					? null
+					: typeof value === "object"
+						? JSON.stringify(value)
+						: (value as string | number),
+			);
 		};
 		const map: [keyof RunRecord, string][] = [
 			["status", "status"],
@@ -325,6 +331,7 @@ export class ProofStore {
 			["stoppedReason", "stopped_reason"],
 			["reportBody", "report_body"],
 			["notes", "notes"],
+			["pr", "pr_json"],
 		];
 		for (const [key, column] of map) {
 			if (Object.hasOwn(patch, key)) add(column, patch[key] as string | number | null | undefined);

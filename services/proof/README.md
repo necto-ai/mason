@@ -73,6 +73,8 @@ webhook / comment -> enqueue (dedup by trigger id)
 - An expired worker lease requeues one retry and fences the stale worker with a generation number. Completed claim
   records are kept and only pending claims run again. A second expiry or repeated environment failure publishes a
   neutral check with a stated reason.
+- Once the main claim is observed, an in-progress report fills in after each finished claim on the same comment/check;
+  nothing is posted before that unless the run ends.
 - Side effects go through an outbox with deterministic keys. Comment publishing looks up the marker before creating,
   and check runs use one `external_id` per repo/PR/SHA, so retries and restarts edit in place rather than duplicate.
 
