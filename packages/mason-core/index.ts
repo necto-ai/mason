@@ -23,7 +23,6 @@ import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device.ts";
 import { createDreaming, dreamTurnLimit, type MasonLiveState } from "./src/dreaming.ts";
-import { type EventFilterOptions, openEventFilter } from "./src/event-filter.ts";
 import { type MasonExtension, sourceName, startEvents } from "./src/events.ts";
 import { type FileOptions, fileLimits, fileStore } from "./src/file-store.ts";
 import { fileTransfer } from "./src/file-transfer.ts";
@@ -42,10 +41,9 @@ import {
 	fauxModels,
 	type ModelSettings,
 	modelSettings,
-	openModelRuntime,
 } from "./src/models.ts";
 import { DEFAULT_SOUL, promptExtension } from "./src/prompt.ts";
-import { management } from "./src/routines.ts";
+import { createRoutines } from "./src/routines.ts";
 import { extensionFiles } from "./src/settings.ts";
 import { deviceTools, type McpTools, mcpExtension } from "./src/tools.ts";
 
@@ -65,7 +63,6 @@ export type {
 export { AssistantEntry, ResetEntry, SystemEntry, ToolResultEntry, UserEntry } from "@earendil-works/pi-durable";
 export type { SshDeviceOptions } from "./src/device.ts";
 export type { MasonLiveState as LiveState } from "./src/dreaming.ts";
-export type { EventFilterOptions } from "./src/event-filter.ts";
 export type { MasonExtension, ServiceEvent } from "./src/events.ts";
 export type { FileInfo, FileLink, FileOptions, FileReference, FileUpload, StoredFile } from "./src/file-store.ts";
 export { FileTransferError } from "./src/file-store.ts";
@@ -88,7 +85,6 @@ export interface AgentOptions {
 	readonly ssh?: SshDeviceOptions;
 	readonly storage?: "sqlite" | "memory";
 	readonly extensions?: readonly MasonExtension[];
-	readonly eventFilter?: EventFilterOptions;
 	/** Connected clients, owned by the caller. */
 	readonly mcp?: Readonly<Record<string, McpTools>>;
 	/** Allow the agent to schedule scripts on its execution device. Off by default. */
@@ -107,7 +103,6 @@ export interface Agent {
 	readonly id: ConversationId;
 	readonly conversation: Conversation;
 	readonly harness: Harness;
-	readonly mcp?: McpTools;
 	readonly eventJournal?: Pick<Conversation, "entries">;
 	readonly files: Pick<ReturnType<typeof fileStore>, "put" | "get" | "link" | "resolve">;
 	/** Admit input without waiting: steer at the next tool or final boundary, or follow up after the run. */
@@ -148,14 +143,11 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 
 	const live = options.faux === undefined || options.faux === false ? await connectModels(settings, paths) : undefined;
 	const { models, ref } = live ?? fauxModels(typeof options.faux === "object" ? options.faux : undefined);
-	const filter =
-		options.eventFilter === undefined
-			? undefined
-			: await openEventFilter(memory, live?.models ?? (await openModelRuntime(paths)), options.eventFilter);
-	const sources = options.extensions?.flatMap((extension) => extension.services ?? []) ?? [];
-	const manager = management(() => root, memory, options.routines === true, filter);
-	if (manager?.source) sources.push(manager.source);
-	if (options.mcp && Object.hasOwn(options.mcp, "mason")) throw new Error("MCP name mason is reserved");
+	const routineExtension = options.routines === true ? createRoutines(() => root, memory) : undefined;
+	const sources = [
+		...(options.extensions?.flatMap((extension) => extension.services ?? []) ?? []),
+		...(routineExtension?.services ?? []),
+	];
 	if (
 		sources.some(({ name }) => !sourceName.test(name)) ||
 		new Set(sources.map(({ name }) => name)).size !== sources.length
@@ -168,7 +160,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const registry = createRegistry();
 	const runtime = () => ({ root, harness });
 	const dreams = createDreaming({ memory, maxTurns, runtime });
-	const mcpClients = { ...options.mcp, ...(manager && { mason: manager.mcp }) };
+	const mcpClients = { ...options.mcp };
 	const mcp = await mcpExtension(mcpClients);
 	const files = fileStore(join(paths.dataDir, "files.sqlite"), transferLimits, options.storage === "memory");
 	const transfer = fileTransfer(files, transferLimits, device.env, (id) => id === root.id);
@@ -186,6 +178,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		codemode,
 		deviceTools,
 		mcp,
+		...(routineExtension ? [routineExtension] : []),
 		...(options.extensions ?? []).map((extension) => ({
 			...extension,
 			tools: extension.tools?.map((tool) =>
@@ -259,13 +252,12 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		end() {},
 	});
 	harness.resume();
-	const services = sources.length ? await startEvents(harness, root, sources, memory, filter) : undefined;
+	const services = await startEvents(harness, root, sources);
 	const agent: Agent = {
 		id: root.id,
 		conversation: root,
 		harness,
 		eventJournal: services?.journal,
-		mcp: manager?.mcp,
 		files: { put: files.put, get: files.get, link: files.link, resolve: files.resolve },
 		async submit(text, mode, context = BACKGROUND_CONTEXT) {
 			if (mode !== "followUp" && mode !== "steer") throw new TypeError("Expected submission mode followUp or steer");

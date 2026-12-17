@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -21,29 +21,29 @@ try {
 if test -f paid; then
   echo '{"id":"invoice-374-paid","kind":"invoice","summary":"Invoice 374 was paid"}'
 fi
-SCRIPT
-touch paid`;
+SCRIPT`;
 	const { agent } = await createAgent({
 		home,
 		routines: true,
 		faux: [
 			bash("cat ../skills/watch/SKILL.md"),
 			bash(script),
-			{
-				call: "codemode",
-				arguments: { code: 'return await tools.mcp__mason__set_routine({ name: "invoices", everySeconds: 60 });' },
-			},
+			{ call: "set_routine", arguments: { name: "invoices", everySeconds: 1 } },
 			"Watching invoices.",
 			"Invoice 374 was paid.",
+			{ call: "set_routine", arguments: { name: "invoices", everySeconds: 0 } },
+			"Watcher stopped.",
 		],
 	});
 	try {
 		const submission = await agent.submit("Let me know when invoice 374 is paid.", "followUp");
 		assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
+		await writeFile(join(home, "agent", "workspace", "paid"), "");
 		const signal = AbortSignal.timeout(5000);
 		while (!(await agent.entries()).some((e) => e.kind === "mason.service-events"))
 			await delay(20, undefined, { signal });
-		await agent.mcp!.callTool("set_routine", { name: "invoices", everySeconds: 0 });
+		const stopped = await agent.submit("Stop the watcher.", "followUp");
+		assert.equal((await stopped.wait(BACKGROUND_CONTEXT)).status, "done");
 		console.log("Invoice event received; watcher stopped.");
 	} finally {
 		await agent.close();

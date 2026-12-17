@@ -1,12 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import { type Conversation, defineDoc } from "@earendil-works/pi-durable";
-import type { Tool } from "@earendil-works/pi-mcp";
+import { type Conversation, defineDoc, defineTool } from "@earendil-works/pi-durable";
 import { compile, int, obj, str } from "@earendil-works/pi-schema";
-import type { EventFilter } from "./event-filter.ts";
-import type { ServiceEvent, Source } from "./events.ts";
+import type { MasonExtension, ServiceEvent, Source } from "./events.ts";
 import { type DeviceMemory, RoutineFailure } from "./memory.ts";
-import type { McpTools } from "./tools.ts";
 
 type Routine = { name: string; everySeconds: number; next: number };
 const Schedule = defineDoc<{ items: Routine[] }>({
@@ -22,50 +19,63 @@ const setSchema = obj({
 });
 const validSchedule = compile(setSchema).check;
 
-export function management(root: () => Conversation, memory: DeviceMemory, routines: boolean, filter?: EventFilter) {
-	if (!routines && !filter) return;
-	const tools: Tool[] = [];
-	if (routines)
-		tools.push(
-			{
-				name: "list_routines",
-				description: "List scheduled device watchers and their next due times (Unix ms).",
-				inputSchema: obj({}),
-			},
-			{
-				name: "set_routine",
-				description: `Schedule a Bash watcher. Write ${memory.root}/routines/<name>.sh first. Runs immediately then everySeconds (0 stops it). $1 is the scheduled Unix ms. Print nothing or one JSON event {id, kind, summary} with a stable id.`,
-				inputSchema: setSchema,
-			},
-		);
-	if (filter)
-		tools.push({
-			name: "test_event_filter",
-			description: `Test candidate ${memory.root}/event-filter.txt rules with the configured classifier. Returns log, wake or bypassed without routing or saving.`,
-			inputSchema: obj({
-				prompt: str(),
-				event: obj({ id: str(), kind: str(), summary: str(), source: str(), at: int({ description: "Unix ms" }) }),
-			}),
-		});
-	let interrupt: AbortController | undefined;
+export function createRoutines(root: () => Conversation, memory: DeviceMemory): MasonExtension {
+	let wake = Promise.withResolvers<void>();
+	const wakeRunner = () => {
+		wake.resolve();
+		wake = Promise.withResolvers<void>();
+	};
+	const list = defineTool({
+		name: "list_routines",
+		description: "List scheduled device watchers and their next due times (Unix ms).",
+		parameters: obj({}),
+		async execute(_args, _api, context) {
+			const items = await root().commit(
+				async (tx) => (await tx.doc(Schedule)).items.map((routine) => ({ ...routine })),
+				context,
+			);
+			return { output: [{ type: "text", text: JSON.stringify(items) }] };
+		},
+	});
+	const set = defineTool({
+		name: "set_routine",
+		description: `Schedule a Bash watcher. Write ${memory.root}/routines/<name>.sh first. Runs immediately then everySeconds (0 stops it). $1 is the scheduled Unix ms. Print nothing or one JSON event {id, kind, summary} with a stable id.`,
+		parameters: setSchema,
+		async execute(args, _api, context) {
+			if (!validSchedule(args)) throw new TypeError("Invalid routine name or interval");
+			if (args.everySeconds > 0) await memory.checkRoutine(args.name, context);
+			const text = await root().commit(async (tx) => {
+				const doc = await tx.doc(Schedule);
+				doc.items = doc.items.filter((routine) => routine.name !== args.name);
+				if (args.everySeconds) {
+					if (doc.items.length >= 32) throw new Error("At most 32 routines");
+					doc.items.push({ name: args.name, everySeconds: args.everySeconds, next: Date.now() });
+				}
+				return JSON.stringify(doc.items);
+			}, context);
+			wakeRunner();
+			return { output: [{ type: "text", text }] };
+		},
+	});
 	const source: Source = {
 		name: "routines",
 		async run({ signal, emit }) {
 			const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
 			while (!signal.aborted) {
-				interrupt = new AbortController();
+				const changed = wake.promise;
 				const due = await root().commit(
 					async (tx) => (await tx.doc(Schedule)).items.map((r) => ({ ...r })).sort((a, b) => a.next - b.next)[0],
 					context,
 				);
 				const wait = due ? due.next - Date.now() : 86_400_000;
 				if (!due || wait > 0) {
-					await delay(Math.min(wait, 86_400_000), undefined, {
-						signal: AbortSignal.any([signal, interrupt.signal]),
-					}).catch(() => {});
+					await Promise.race([
+						changed,
+						delay(Math.min(wait, 86_400_000), undefined, { signal }).catch(() => undefined),
+					]);
 					continue;
 				}
-				if (interrupt.signal.aborted) continue;
+				if (signal.aborted) return;
 				let outcome: ServiceEvent | RoutineFailure | undefined;
 				try {
 					outcome = await memory.runRoutine(due.name, due.next, context);
@@ -89,32 +99,5 @@ export function management(root: () => Conversation, memory: DeviceMemory, routi
 			}
 		},
 	};
-	const mcp: McpTools = {
-		async listTools() {
-			return tools;
-		},
-		async callTool(name, args = {}, options) {
-			const context = options?.signal ? withAbortSignal(options.signal, BACKGROUND_CONTEXT) : BACKGROUND_CONTEXT;
-			if (filter && name === "test_event_filter")
-				return { content: [{ type: "text", text: await filter.test(args, options?.signal) }] };
-			const set = name === "set_routine" && validSchedule(args) ? args : undefined;
-			if (!routines || (!set && name !== "list_routines"))
-				return { isError: true, content: [{ type: "text", text: "Unknown tool or invalid routine" }] };
-			if (set?.everySeconds) await memory.checkRoutine(set.name, context);
-			const text = await root().commit(async (tx) => {
-				const doc = await tx.doc(Schedule);
-				if (set) {
-					doc.items = doc.items.filter((r) => r.name !== set.name);
-					if (set.everySeconds) {
-						if (doc.items.length >= 32) throw new Error("At most 32 routines");
-						doc.items.push({ name: set.name, everySeconds: set.everySeconds, next: Date.now() });
-					}
-				}
-				return JSON.stringify(doc.items);
-			}, context);
-			if (set) interrupt?.abort();
-			return { content: [{ type: "text", text }] };
-		},
-	};
-	return { mcp, source: routines ? source : undefined };
+	return { name: "routines", tools: [list, set], services: [source] };
 }

@@ -93,7 +93,7 @@ try {
 	await ask("What is two plus two?");
 	assert.deepEqual(notifications, ["Four."]);
 	await watch.stop();
-	console.log("Lookup, silent update, FYI, decision, quoted approval and ordinary chat passed.");
+	console.log("Lookup, quiet wake, FYI, decision, quoted approval and ordinary chat passed.");
 } finally {
 	await agent.close();
 	await rm(home, { recursive: true, force: true });

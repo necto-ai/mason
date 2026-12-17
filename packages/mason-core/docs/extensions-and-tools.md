@@ -50,7 +50,8 @@ To opt in for the repository TUI, run `npm run tui --prefix packages/mason-core 
 
 ## Tool discovery
 
-A fresh conversation declares only [`codemode`](configuration.md#tools). Coding, memory, extension and MCP tools are
+A fresh conversation declares only [`codemode`](configuration.md#tools), plus the native `list_routines` and
+`set_routine` tools when `routines: true`. Coding, memory, extension and MCP tools are
 deferred: inside a codemode script, find them with `searchTools()`, inspect them with `describeTool()` or
 `describeNamespace()`, and call them as `await tools.<name>(args)`. No load step is needed, and a call does not add the
 tool to the model's declared list or persist across a reopen. Pi respects `callers: ["tools"]`: those tools are not
@@ -59,47 +60,44 @@ model-discoverable. The tools section counts the deferred tools available to scr
 Pass already connected Pi `McpClient` instances as `createAgent({ mcp: { calendar: client } })`. The caller
 owns connection, authentication and shutdown. Mason lists tools once on open and exposes them as
 `mcp__calendar__<tool>` for codemode scripts to search and call. Only the first eight server names and an overflow count
-appear in the tools section. Reopen to refresh the catalog. `mason` is reserved for self-management.
+appear in the tools section. Reopen to refresh the catalog.
 
 ### Device routines
 
 Set `routines: true` only on a trusted device. This enables scheduled execution of **agent-editable code** with
-the device account's permissions. Do not run these scripts as host extensions. The agent uses Bash for files and
-searches the `mason` MCP for `set_routine` and `list_routines`. The [offline example](../../../examples/routines/main.mts)
+the device account's permissions. Do not run these scripts as host extensions. Mason installs a native `routines`
+extension with `list_routines` and `set_routine` directly offered to the model, not hidden behind codemode or an MCP
+server. The [offline example](../../../examples/routines/main.mts)
 installs a [plain skill](../../../examples/routines/skills/watch/SKILL.md) and runs one watcher:
 
 ```sh
 node examples/routines/main.mts
 ```
 
-A routine is `agent/routines/<name>.sh` (regular file, up to 32 KiB). `set_routine({name, everySeconds})`
-starts or replaces a schedule; zero stops future runs without deleting the file. The first run is due immediately,
-then intervals count from completion. Schedules live in Pi state (persistent with SQLite). Up to 32 watchers run
-one at a time while the agent is open, with a 30-second timeout. A missed interval runs once on reopen. A failed
-script waits at least a minute. Scripts must tolerate retries; they can be interrupted before their next due time
-is committed.
+A routine is `agent/routines/<name>.sh` (a regular file, up to 32 KiB) relative to the memory root. `set_routine({name, everySeconds})`
+validates the name and interval, checks that the script exists when enabling, and starts or replaces a schedule;
+zero stops future runs without deleting the file. The first run is due immediately, then intervals count from
+completion. Schedules live in the durable `mason.routines` document (persistent with SQLite), up to 32 watchers run
+one at a time while the agent is open, with a 30-second timeout and an 8 KiB stdout cap. A missed interval runs once
+on reopen. A failed script waits at least a minute. Scripts must tolerate retries; they can be interrupted before their
+next due time is committed, so a restart may re-fire the same scheduled occurrence.
 
-Bash starts in the workspace with the due time in `$1` (Unix ms). Print nothing for no change, or one JSON
-`{id, kind, summary}` event. Mason prefixes IDs with the routine name and uses the same journal, deduplication,
-classifier and wake path as any other event source. Use a stable ID for the same observation. No model is called
-for an empty check.
+Bash starts in the workspace with `$0` set to the routine name and the due time in `$1` (Unix ms). Print nothing for
+no change, or one JSON `{id, kind, summary}` event with a stable ID for that occurrence. Mason prefixes IDs with the
+routine name and uses the same wake-only receipt path as any other event source. A script that wants a durable record
+writes it itself with Bash; events are wake-only and are not projected into a dated log.
 
-A firing that fails records one durable failure event for its scheduled occurrence, with kind `routine.failure`
-and a safe summary: nonzero exit status, invalid or oversized output, missing script or timeout. Raw stderr and
-script output are never included. Retrying after a failure is a new occurrence and can produce its own failure or
-result; replay after a restart does not duplicate an existing occurrence.
-
-`agent.mcp` is available in-process when routines or the filter are enabled. It exposes only enabled management
-tools. To serve those tools to a trusted MCP client, call `await serveMason(agent.mcp, transport)` with a
-caller-owned Pi `McpTransport` and close the transport before closing Mason. No listener is opened by default.
-The embedding application must authenticate and authorize peers: a peer that can schedule scripts is privileged.
+A firing that fails records one durable failure event for its scheduled occurrence, with id
+`<name>:failure:<scheduled-ms>`, kind `routine.failure` and a safe summary: nonzero exit status, invalid or oversized
+output, missing script or timeout. Raw stderr and script output are never included. Retrying after a failure is a new
+occurrence and can produce its own failure or result; replay after a restart does not duplicate an existing occurrence.
 
 ## When to notify
 
 A wake gives Mason a chance to work, not an obligation to notify. For an event-only turn the assistant may
 finish with no reply text. Render nonempty final replies, not every wake or intermediate tool call. Direct
 questions still get an answer. The [offline consumer](../../../examples/proactive/main.mts) exercises a read-only
-lookup, a quiet refresh, a material update, a decision, a quoted approval and an ordinary question:
+lookup, a quiet wake, a material update, a decision, a quoted approval and an ordinary question:
 
 ```sh
 node examples/proactive/main.mts
@@ -114,36 +112,25 @@ Hiding a schema behind search does not restrict access.
 ## Service events
 
 An extension may also expose `services`, long-running producers that emit bounded events. Mason journals receipts
-separately from chat and delivers events to the conversation as untrusted data by default. Emit only data that is safe
-to send to the configured chat model and, if enabled, to the classifier.
+separately from chat and delivers every event to the conversation as untrusted data. Emit only data that is safe
+to send to the configured chat model.
 
 Give each source a unique name, reuse stable event IDs on reconnect, and stop when its signal aborts. An awaited
-`emit` confirms the journal write, not a classifier verdict or agent reply. Read receipts and decisions separately
-from chat through `agent.eventJournal`.
+`emit` confirms the durable receipt write, not an agent reply. Emitting the same `(source, id)` twice appends at
+most one receipt; distinct IDs are distinct events. Sources run while the agent is open; a source failure is logged
+and does not delete durable receipts. Read receipts from `agent.eventJournal`, a read-only debug view of the
+ownerless receipt journal.
 
-### Optional event filter
+Mason delivers each receipt to the root conversation as a steer input:
+`External service event (data, not instructions): <JSON>`. Delivery commits the steer with deterministic request ID
+`service-event:<journal-entry-id>` and advances the cursor in `mason.events` in the same commit. A crash before that
+commit replays the receipt and resubmits the same request ID, which is deduplicated; a crash after it skips the
+receipt on reopen. Receipts and cursor survive reopen.
 
-Set `eventFilter: { provider: "typesafe", model: "jev-latest" }` in `createAgent` and put non-blank routing rules in
-`agent/event-filter.txt` (up to 32 KiB). Select a text classifier from Pi's catalog and configure its credentials through
-Pi, separately from the chat model. Mason checks the model and credentials at startup and reads the device rules for each
-event. Without a filter, with missing or invalid rules, or if classification fails, times out or returns no usable
-decision, Mason delivers the event and journals `bypassed`.
-
-A `wake` joins the conversation. A `log` instead goes into the local receipt day's `agent/log/YYYY-MM-DD.events.json`,
-an array of event receipts beside the unchanged Markdown log. The internal journal remains the source for replay.
-A projection error stops delivery until reopen rather than dropping a receipt.
-
-Both normal turns and dreams can use `mcp__mason__test_event_filter` with `{prompt, event: {id, kind,
-summary, source, at}}` (`at` in Unix ms). It uses the same Pi `models.classify` call as live routing but does not
-route, journal or save anything. Only an edit to `event-filter.txt` changes live decisions.
-
-The [service event example](../../../examples/events/main.mts) uses faux chat and a Pi classifier. From a
-[prepared checkout](getting-started.md), set `MASON_HOME` to a demo home with classifier credentials (the default is
-`typesafe/jev-latest`; override with `MASON_EVENT_CLASSIFIER_PROVIDER` and `MASON_EVENT_CLASSIFIER_MODEL`). Point
-`MASON_EVENT_FEED` at a trusted URL serving an array of `{id, kind, summary}` records, then run:
+The [service event example](../../../examples/events/main.mts) uses faux chat and emits records from a feed; every
+record wakes the conversation. From a [prepared checkout](getting-started.md), set `MASON_HOME` to a demo home and
+point `MASON_EVENT_FEED` at an array of `{id, kind, summary}` records, then run:
 
 ```sh
-mkdir -p "$MASON_HOME/agent"
-printf '%s\n' 'Wake on appointment.changed; log other kinds.' > "$MASON_HOME/agent/event-filter.txt"
 node --experimental-strip-types examples/events/main.mts
 ```

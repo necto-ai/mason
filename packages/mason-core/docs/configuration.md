@@ -89,11 +89,12 @@ are omitted. There is no separate user invocation path. Bash can still read the 
 
 ## Tools
 
-A fresh conversation declares only `codemode`. Bash, image reads, MCP servers, device routines and extension tools
-are deferred: the model finds them with `searchTools()` inside a codemode script and calls them as
-`await tools.<name>(args)`, without loading them into its declared list. Bash handles text and commands;
-`read_image` returns a JPEG, PNG, GIF or WebP attachment on the same device, never text. See
-[tool discovery](extensions-and-tools.md#tool-discovery) for external MCP servers and device routines.
+A fresh conversation declares only `codemode`, plus the native `list_routines` and `set_routine` tools when
+`routines: true`. Bash, image reads, MCP servers and extension tools are deferred: the model finds them with
+`searchTools()` inside a codemode script and calls them as `await tools.<name>(args)`, without loading them into its
+declared list. Bash handles text and commands; `read_image` returns a JPEG, PNG, GIF or WebP attachment on the same
+device, never text. See [tool discovery](extensions-and-tools.md#tool-discovery) for external MCP servers and device
+routines.
 
 **Upgrading from v0.2:** remove `tools.maxDeclared` (including the `tools` block in settings) and `visibleTools`.
 Replace `agent.revise()`, `revise`, and `revisionMaxTurns` with `agent.dream()`, `dreaming`, and `dreamMaxTurns`.
@@ -246,7 +247,7 @@ thresholds. See [the package entry point](../index.ts) for the full startup conf
 | --- | --- | --- |
 | `home`, `name` | Code | Choose a home path, or a name under `~/.mason` when no path is supplied. |
 | `model` | Code or home JSON | Pick the provider, model, and thinking level. In JSON these are top-level fields. |
-| `mcp` | Code | Supply connected MCP clients, keyed by server name. |
+| `mcp` | Code | Supply connected external MCP clients, keyed by server name. |
 | `routines` | Code | Opt in to [device watchers](extensions-and-tools.md#device-routines). Off by default. |
 | `soul` | Code | Seed the instructions when the home has no soul file. Edit the existing soul file to change it. |
 | `storage` | Code | Use SQLite by default, or keep conversation state in memory. |
@@ -255,7 +256,6 @@ thresholds. See [the package entry point](../index.ts) for the full startup conf
 | `ssh` | Code or home JSON | Use a separate [SSH device](#ssh-execution-device) for tools and workspace I/O. |
 | `maintenance`, `dreaming`, `dreamMaxTurns` | Code | Set context and dreaming policies. |
 | `extensions` | Code or trusted home modules | Register [tools and services](extensions-and-tools.md#extensions-from-a-home). |
-| `eventFilter` | Code | Select a [Pi classifier for service events](extensions-and-tools.md#optional-event-filter). |
 
 Keep credentials out of `settings.json`. For example, set a catalog entry's `apiKey` to `"$PROVIDER_API_KEY"`
 and provide that environment variable outside the repository. Don't commit credentials, homes, or transcripts.
