@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { type Agent, createAgent, type MasonExtension, SystemEntry, ToolResultEntry } from "../index.ts";
+import { type Agent, createAgent, type MasonExtension, ToolResultEntry } from "../index.ts";
 import { bash, script } from "./codemode.ts";
 
 type Request = {
@@ -203,22 +203,9 @@ test("a failed projection leaves the log decision pending and replay recognizes 
 });
 
 const read = (path: string) => bash(`cat ../${path}`);
-const evidence = [...Array.from({ length: 5 }, () => read("event-filter.txt")), "Done collecting evidence"];
-async function dream(agent: Agent) {
-	const submission = await agent.submit("Gather evidence for dream", "followUp", context);
-	assert.equal((await submission.wait(context)).status, "done");
-	const id = await agent.dream(context);
-	await agent.conversation.waitForIdle(context);
-	const [child] = await agent.conversation.commit(
-		async (tx) => (await tx.scanConversations({ ownerTaskId: id }, 1)).items,
-		context,
-	);
-	assert.ok(child, "dream ran");
-	return (await agent.conversation.commit((tx) => tx.scanEntries({ conversationId: child.id }, 50), context)).items;
-}
 
 test(
-	"dream tries a candidate with the same MCP and Bash as a normal turn and only an explicit save changes live routing",
+	"an explicit save changes live routing and test_event_filter does not route or save",
 	{ timeout: 12000 },
 	async (t) => {
 		const candidate = "Wake for this calendar feed.";
@@ -233,12 +220,10 @@ test(
 			home,
 			eventFilter: classifier,
 			faux: [
-				...evidence,
 				script(
 					`return await tools.mcp__mason__test_event_filter(${JSON.stringify({ prompt: candidate, event: trialEvent })});`,
 				),
 				"Candidate tried but not saved",
-				...evidence,
 				read("event-filter.txt"),
 				bash(`printf %s '${candidate}' > ../event-filter.txt`),
 				"Saved",
@@ -264,12 +249,12 @@ test(
 			const journalBefore = await settled(agent, 1, 0);
 			const first = seen[0]!;
 			const path = logPath(home, first.state.at);
-			const child = await dream(agent);
-			assert.match(JSON.stringify(child.filter(SystemEntry.is)), /Connected MCP servers.*mason/);
-			const result = child
+			const tried = await agent.submit("Try a candidate filter.", "followUp");
+			assert.equal((await tried.wait(context)).status, "done");
+			const result = (await agent.entries(100))
 				.filter(ToolResultEntry.is)
-				.map((e) => e.model?.[0])
-				.find((m) => m?.role === "toolResult" && m.toolName === "codemode");
+				.map((entry) => entry.model?.[0])
+				.find((message) => message?.role === "toolResult" && message.toolName === "codemode");
 			assert.ok(result?.role === "toolResult" && !result.isError);
 			const output = result.content.at(-1);
 			assert.ok(output?.type === "text");
@@ -293,8 +278,8 @@ test(
 			assert.deepEqual(await inputs(agent), []);
 			assert.deepEqual(JSON.parse(await readFile(path, "utf8")), [first.state]);
 
-			const edited = await dream(agent);
-			assert.equal(edited.filter(ToolResultEntry.is).length, 2);
+			const saved = await agent.submit("Save the candidate.", "followUp");
+			assert.equal((await saved.wait(context)).status, "done");
 			assert.equal(await readFile(file, "utf8"), candidate);
 			advance.resolve();
 			await settled(agent, 2, 1);
@@ -310,12 +295,17 @@ test(
 
 test("inactive filter exposes no classifier tool, but does not hide device files", async (t) => {
 	const { home } = await fixture(t, () => assert.fail("inactive filter called the classifier"));
-	const { agent } = await createAgent({ home, faux: [...evidence, read("event-filter.txt"), "Done"] });
+	const { agent } = await createAgent({ home, faux: [read("event-filter.txt"), "Done"] });
 	try {
-		const child = await dream(agent);
 		assert.equal(agent.mcp, undefined);
-		assert.doesNotMatch(JSON.stringify(child.filter(SystemEntry.is)), /mcp__mason/);
-		assert.match(JSON.stringify(child.filter(ToolResultEntry.is)), /Wake for appointments/);
+		assert.ok(
+			!(await agent.conversation.agent(context)).deferred.some((tool) => tool.name.startsWith("mcp__mason__")),
+		);
+		const turn = await agent.submit("Read the routing rules.", "followUp");
+		assert.equal((await turn.wait(context)).status, "done");
+		const result = (await agent.entries()).filter(ToolResultEntry.is).at(-1);
+		assert.match(JSON.stringify(result), /Wake for appointments/);
+		assert.doesNotMatch(JSON.stringify(await agent.entries()), /mcp__mason/);
 	} finally {
 		await agent.close();
 	}

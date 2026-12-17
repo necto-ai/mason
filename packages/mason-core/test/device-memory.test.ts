@@ -56,7 +56,7 @@ test(
 			requests.push(body);
 			reply(res, steps.shift() ?? "Unexpected request");
 		});
-		const open = () => createAgent({ home, dreaming: false });
+		const open = () => createAgent({ home });
 		let { agent } = await open();
 		try {
 			assert.equal(

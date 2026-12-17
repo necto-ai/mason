@@ -94,6 +94,14 @@ tools. To serve those tools to a trusted MCP client, call `await serveMason(agen
 caller-owned Pi `McpTransport` and close the transport before closing Mason. No listener is opened by default.
 The embedding application must authenticate and authorize peers: a peer that can schedule scripts is privileged.
 
+Memory upkeep is an ordinary routine and skill rather than a built-in task. Install
+[`routines/dream.sh`](../../../examples/dream/routines/dream.sh) and
+[`skills/dream/SKILL.md`](../../../examples/dream/skills/dream/SKILL.md), then schedule `dream` with `set_routine`.
+Its event has `kind: "dream"` and wakes the agent as a normal root turn to curate `issues.md`, `log/`, `profile.md`,
+`skills/` and, when enabled, routines. It adds no special runtime code or automatic schedule; see
+[Compaction, flush and dream routines](configuration.md#compaction-flush-and-dream-routines) and the
+[offline dream example](../../../examples/dream/main.mts).
+
 ## When to notify
 
 A wake gives Mason a chance to work, not an obligation to notify. For an event-only turn the assistant may
@@ -133,7 +141,7 @@ A `wake` joins the conversation. A `log` instead goes into the local receipt day
 an array of event receipts beside the unchanged Markdown log. The internal journal remains the source for replay.
 A projection error stops delivery until reopen rather than dropping a receipt.
 
-Both normal turns and dreams can use `mcp__mason__test_event_filter` with `{prompt, event: {id, kind,
+Any turn, including a dream routine turn, can use `mcp__mason__test_event_filter` with `{prompt, event: {id, kind,
 summary, source, at}}` (`at` in Unix ms). It uses the same Pi `models.classify` call as live routing but does not
 route, journal or save anything. Only an edit to `event-filter.txt` changes live decisions.
 

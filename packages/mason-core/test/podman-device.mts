@@ -29,7 +29,7 @@ const uploadBytes = Uint8Array.from({ length: 1024 }, (_, i) => i % 251);
 const bash = (command: string, options: { readonly timeout?: number } = {}): FauxStep =>
 	script(`const result = await tools.bash(${JSON.stringify({ command, ...options })}); return result.output;`);
 
-const open = (steps: readonly FauxStep[]) => createAgent({ home, ssh, faux: steps, dreaming: false });
+const open = (steps: readonly FauxStep[]) => createAgent({ home, ssh, faux: steps });
 
 async function submit(agent: Awaited<ReturnType<typeof open>>["agent"], text: string) {
 	const submission = await agent.submit(text, "followUp");

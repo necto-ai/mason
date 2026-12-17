@@ -12,6 +12,7 @@ import {
 	Harness,
 	type InboxState,
 	LiveDoc,
+	type LiveState,
 	MemoryStorage,
 	type Submission,
 	type TaskId,
@@ -23,18 +24,12 @@ import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { delegate } from "./src/delegate.ts";
 import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device.ts";
-import { createDreaming, dreamTurnLimit, type MasonLiveState } from "./src/dreaming.ts";
 import { type EventFilterOptions, openEventFilter } from "./src/event-filter.ts";
 import { type MasonExtension, sourceName, startEvents } from "./src/events.ts";
 import { type FileOptions, fileLimits, fileStore } from "./src/file-store.ts";
 import { fileTransfer } from "./src/file-transfer.ts";
+import { compactionFlush } from "./src/flush.ts";
 import { defaultHome, ensureHome, home as homePaths } from "./src/home.ts";
-import {
-	automaticMaintenance,
-	type MaintenanceOptions,
-	maintenanceLimits,
-	maintenancePolicy,
-} from "./src/maintenance.ts";
 import { deviceMemory } from "./src/memory.ts";
 import {
 	connectModels,
@@ -56,6 +51,7 @@ export type {
 	ConversationView,
 	EntryRecord,
 	InboxState,
+	LiveState,
 	SettledSubmissionRecord,
 	Submission,
 	UsageState,
@@ -65,7 +61,6 @@ export type {
 } from "@earendil-works/pi-durable";
 export { AssistantEntry, ResetEntry, SystemEntry, ToolResultEntry, UserEntry } from "@earendil-works/pi-durable";
 export type { SshDeviceOptions } from "./src/device.ts";
-export type { MasonLiveState as LiveState } from "./src/dreaming.ts";
 export type { EventFilterOptions } from "./src/event-filter.ts";
 export type { MasonExtension, ServiceEvent } from "./src/events.ts";
 export type { FileInfo, FileLink, FileOptions, FileReference, FileUpload, StoredFile } from "./src/file-store.ts";
@@ -80,11 +75,6 @@ export interface AgentOptions {
 	readonly model?: Partial<ModelSettings>;
 	readonly soul?: string;
 	readonly faux?: boolean | readonly FauxStep[];
-	/** Set false to disable automatic dreaming without disabling compaction. */
-	readonly dreaming?: boolean;
-	/** Maximum model turns per dream. Defaults to 20. */
-	readonly dreamMaxTurns?: number;
-	readonly maintenance?: MaintenanceOptions;
 	readonly files?: FileOptions;
 	readonly ssh?: SshDeviceOptions;
 	readonly storage?: "sqlite" | "memory";
@@ -98,7 +88,7 @@ export interface AgentOptions {
 
 export type AgentView = ConversationView & {
 	readonly docs: {
-		readonly "pi.live"?: MasonLiveState;
+		readonly "pi.live"?: LiveState;
 		readonly "pi.inbox"?: InboxState;
 		readonly "pi.usage"?: UsageState;
 	};
@@ -115,7 +105,6 @@ export interface Agent {
 	submit(text: string, mode: "followUp" | "steer", context?: Context): Promise<Submission>;
 	entries(limit?: number, context?: Context): Promise<readonly EntryRecord[]>;
 	compact(context?: Context): Promise<TaskId>;
-	dream(context?: Context): Promise<TaskId>;
 	watch(context?: Context): Promise<WatchHandle<AgentView>>;
 	close(context?: Context): Promise<void>;
 }
@@ -138,8 +127,6 @@ function declaresSoleModelTool(extension: MasonExtension) {
 
 export async function createAgent(options: AgentOptions = {}): Promise<{ agent: Agent; settings: ModelSettings }> {
 	const settings = modelSettings(options.model);
-	const limits = maintenanceLimits(options.maintenance);
-	const maxTurns = dreamTurnLimit(options.dreamMaxTurns);
 	const transferLimits = fileLimits(options.files);
 	const paths = homePaths(options.home ?? defaultHome(options.name));
 	const device = options.ssh === undefined ? localDevice(paths.workspaceDir) : sshDevice(options.ssh);
@@ -165,10 +152,9 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const model = models.getModel(ref.provider, ref.modelId);
 	if (!model || !Number.isSafeInteger(model.contextWindow) || model.contextWindow <= 0)
 		throw new RangeError("The configured model must declare a positive context window");
-	const { softTokens, compaction } = maintenancePolicy(limits, model.contextWindow);
 	const registry = createRegistry();
 	const runtime = () => ({ root, harness });
-	const dreams = createDreaming({ memory, maxTurns, runtime });
+	const flush = compactionFlush({ memory, models, ref, runtime });
 	const mcpClients = { ...options.mcp, ...(manager && { mason: manager.mcp }) };
 	const mcp = await mcpExtension(mcpClients);
 	const files = fileStore(join(paths.dataDir, "files.sqlite"), transferLimits, options.storage === "memory");
@@ -193,9 +179,8 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 				declaresSoleModelTool(extension) ? tool : { ...tool, deferred: true as const },
 			),
 		})),
-		dreams.extension,
 		promptExtension(paths, memory, runtime),
-		automaticMaintenance(runtime, options.dreaming === false ? undefined : dreams.task, softTokens),
+		flush,
 	];
 	const disk = new Map<string, string>();
 	for (const extension of options.extensions ?? []) {
@@ -231,7 +216,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 			models,
 			registry,
 			env: async () => device.env,
-			settings: { extensions, compaction },
+			settings: { extensions },
 			onReport: (report) => {
 				const message = report.error instanceof Error ? report.error.message : String(report.error);
 				console.error(`mason: ${report.kind}: ${message}`);
@@ -280,9 +265,6 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		},
 		compact(context = BACKGROUND_CONTEXT) {
 			return root.compact(undefined, context);
-		},
-		dream(context = BACKGROUND_CONTEXT) {
-			return dreams.request(context);
 		},
 		async watch(context = BACKGROUND_CONTEXT) {
 			return transfer.watch(await root.watch(context));

@@ -32,7 +32,6 @@ async function run(suffix: string, device: SshDeviceOptions, step: FauxStep) {
 		home,
 		ssh: device,
 		faux: [step, "Finished"],
-		dreaming: false,
 	});
 	try {
 		const submission = await agent.submit("Run one workspace tool", "followUp");
@@ -40,7 +39,7 @@ async function run(suffix: string, device: SshDeviceOptions, step: FauxStep) {
 	} finally {
 		await agent.close();
 	}
-	const reopened = await createAgent({ home, ssh: device, faux: true, dreaming: false });
+	const reopened = await createAgent({ home, ssh: device, faux: true });
 	try {
 		return JSON.stringify((await reopened.agent.entries()).filter(ToolResultEntry.is));
 	} finally {
@@ -149,7 +148,6 @@ try {
 		home: join(fixture, "host-abort"),
 		ssh: { ...ssh, port: address.port },
 		faux: [bash("echo must-not-run"), "Finished"],
-		dreaming: false,
 	});
 	try {
 		const signal = AbortSignal.timeout(10_000);
