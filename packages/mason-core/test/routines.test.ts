@@ -8,7 +8,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { McpClient } from "@earendil-works/pi-mcp";
 import { createInMemoryTransportPair } from "@earendil-works/pi-mcp/testing";
 import { createAgent, serveMason, ToolResultEntry } from "../index.ts";
-import { bash, script } from "./codemode.ts";
+import { bash } from "./codemode.ts";
 
 test(
 	"an opt-in device watcher survives restart and routes its event through the journal once",
@@ -17,9 +17,9 @@ test(
 		const home = await mkdtemp(join(tmpdir(), "mason-watch-"));
 		t.after(() => rm(home, { recursive: true, force: true }));
 		const plain = await createAgent({ home, faux: true });
-		assert.ok(
-			!(await plain.agent.conversation.agent(context)).deferred.some((t) => t.name.startsWith("mcp__mason__")),
-		);
+		const plainAgent = await plain.agent.conversation.agent(context);
+		assert.ok(!plainAgent.tools.some((t) => t.name === "list_routines" || t.name === "set_routine"));
+		assert.ok(!plainAgent.deferred.some((t) => t.name.startsWith("mcp__mason__")));
 		await plain.agent.close();
 		const options = { home, routines: true };
 		let { agent } = await createAgent({
@@ -28,10 +28,14 @@ test(
 				bash(`mkdir -p ../routines && cat > ../routines/invoices.sh <<'SCRIPT'
 if test -f paid; then echo '{"id":"paid-1","kind":"invoice","summary":"Invoice paid"}'; fi
 SCRIPT`),
-				script('return await tools.mcp__mason__set_routine({ name: "invoices", everySeconds: 1 });'),
+				{ call: "set_routine", arguments: { name: "invoices", everySeconds: 1 } },
 				"Ready.",
 			],
 		});
+		const initial = await agent.conversation.agent(context);
+		assert.ok(initial.tools.some((t) => t.name === "list_routines"));
+		assert.ok(initial.tools.some((t) => t.name === "set_routine"));
+		assert.ok(!initial.deferred.some((t) => t.name.startsWith("mcp__mason__")));
 		try {
 			await (await agent.submit("Watch for paid invoices", "followUp")).wait(context);
 			assert.match(JSON.stringify((await agent.entries()).filter(ToolResultEntry.is).at(-1)), /invoices/);
@@ -98,7 +102,7 @@ test("a failed routine emits one safe failure receipt across reopen", { timeout:
 			bash(
 				"mkdir -p ../routines && printf '#!/bin/sh\\necho SECRET_STDERR >&2\\nexit 7\\n' > ../routines/broken.sh",
 			),
-			script('return await tools.mcp__mason__set_routine({ name: "broken", everySeconds: 1 });'),
+			{ call: "set_routine", arguments: { name: "broken", everySeconds: 1 } },
 			"Ready.",
 		],
 	});

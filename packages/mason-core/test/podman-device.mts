@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { createAgent, type FauxStep, type SshDeviceOptions, ToolResultEntry, UserEntry } from "../index.ts";
-import { script } from "./codemode.ts";
 
 const [fixture, portText, container] = process.argv.slice(2);
 assert.ok(fixture && portText && container, "Usage: node podman-device.mts <fixture> <port> <container>");
@@ -26,8 +25,10 @@ const shared = join(fixture, "workspace");
 const leaked = join(fixture, "host-leak");
 const uploadBytes = Uint8Array.from({ length: 1024 }, (_, i) => i % 251);
 
-const bash = (command: string, options: { readonly timeout?: number } = {}): FauxStep =>
-	script(`const result = await tools.bash(${JSON.stringify({ command, ...options })}); return result.output;`);
+const bash = (command: string, options: { readonly timeout?: number } = {}): FauxStep => ({
+	call: "bash",
+	arguments: { command, ...options },
+});
 
 const open = (steps: readonly FauxStep[]) => createAgent({ home, ssh, faux: steps, dreaming: false });
 

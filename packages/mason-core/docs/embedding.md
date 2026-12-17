@@ -46,7 +46,7 @@ expected tool calls. Pass the objective, report format and constraints in `task`
 to send, submit or take irreversible actions. Keep approval with the parent and enforce permissions on the
 device and in integrations; the child uses the same shell account.
 
-`delegate` is deferred like other tools: a codemode script finds it with `searchTools()` and calls
+`delegate` is deferred like an integration tool: a codemode script finds it with `searchTools()` and calls
 `await tools.delegate({ task })`. It waits in the foreground for one task-owned conversation. Its completion resumes the
 calling turn exactly like another tool result, not a second wake or a background notification. The parent gets only the
 final report: a short summary, changed paths, verification and blockers. The parent tool result contains up to 4,000

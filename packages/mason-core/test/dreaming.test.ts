@@ -272,7 +272,7 @@ test("close after the write resumes the same dream and commits it once", { timeo
 			const { tools, messages } = JSON.parse(body);
 			assert.deepEqual(
 				tools.map((tool: { function: { name: string } }) => tool.function.name),
-				["codemode"],
+				["codemode", "bash", "read_image"],
 			);
 			assert.match(JSON.stringify(messages), /Dream about this person's Mason memory/);
 		}

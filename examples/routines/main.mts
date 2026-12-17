@@ -6,14 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createAgent, type FauxStep } from "../../packages/mason-core/index.ts";
 
-const bash = (command: string): FauxStep => ({
-	call: "codemode",
-	arguments: {
-		code: `const result = await tools.bash(${JSON.stringify({ command })});
-if (result.exitCode !== 0) throw new Error(result.output || "bash failed");
-return result.output;`,
-	},
-});
+const bash = (command: string): FauxStep => ({ call: "bash", arguments: { command } });
 const home = await mkdtemp(join(tmpdir(), "mason-routines-"));
 try {
 	await cp(new URL("./skills", import.meta.url), join(home, "agent", "skills"), { recursive: true });
@@ -29,10 +22,7 @@ touch paid`;
 		faux: [
 			bash("cat ../skills/watch/SKILL.md"),
 			bash(script),
-			{
-				call: "codemode",
-				arguments: { code: 'return await tools.mcp__mason__set_routine({ name: "invoices", everySeconds: 60 });' },
-			},
+			{ call: "set_routine", arguments: { name: "invoices", everySeconds: 60 } },
 			"Watching invoices.",
 			"Invoice 374 was paid.",
 		],

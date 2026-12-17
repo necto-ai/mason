@@ -7,7 +7,7 @@ import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { type Agent, createAgent, type MasonExtension, SystemEntry, ToolResultEntry } from "../index.ts";
-import { bash, script } from "./codemode.ts";
+import { bash } from "./codemode.ts";
 
 type Request = {
 	model: string;
@@ -234,9 +234,7 @@ test(
 			eventFilter: classifier,
 			faux: [
 				...evidence,
-				script(
-					`return await tools.mcp__mason__test_event_filter(${JSON.stringify({ prompt: candidate, event: trialEvent })});`,
-				),
+				{ call: "test_event_filter", arguments: { prompt: candidate, event: trialEvent } },
 				"Candidate tried but not saved",
 				...evidence,
 				read("event-filter.txt"),
@@ -265,11 +263,10 @@ test(
 			const first = seen[0]!;
 			const path = logPath(home, first.state.at);
 			const child = await dream(agent);
-			assert.match(JSON.stringify(child.filter(SystemEntry.is)), /Connected MCP servers.*mason/);
 			const result = child
 				.filter(ToolResultEntry.is)
 				.map((e) => e.model?.[0])
-				.find((m) => m?.role === "toolResult" && m.toolName === "codemode");
+				.find((m) => m?.role === "toolResult" && m.toolName === "test_event_filter");
 			assert.ok(result?.role === "toolResult" && !result.isError);
 			const output = result.content.at(-1);
 			assert.ok(output?.type === "text");
@@ -314,6 +311,8 @@ test("inactive filter exposes no classifier tool, but does not hide device files
 	try {
 		const child = await dream(agent);
 		assert.equal(agent.mcp, undefined);
+		const config = await agent.conversation.agent(context);
+		assert.ok(!config.tools.some((tool) => tool.name === "test_event_filter"));
 		assert.doesNotMatch(JSON.stringify(child.filter(SystemEntry.is)), /mcp__mason/);
 		assert.match(JSON.stringify(child.filter(ToolResultEntry.is)), /Wake for appointments/);
 	} finally {

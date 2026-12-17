@@ -169,15 +169,15 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const registry = createRegistry();
 	const runtime = () => ({ root, harness });
 	const dreams = createDreaming({ memory, maxTurns, runtime });
-	const mcpClients = { ...options.mcp, ...(manager && { mason: manager.mcp }) };
-	const mcp = await mcpExtension(mcpClients);
+	const externalMcp = options.mcp ?? {};
+	const mcp = await mcpExtension(externalMcp);
 	const files = fileStore(join(paths.dataDir, "files.sqlite"), transferLimits, options.storage === "memory");
 	const transfer = fileTransfer(files, transferLimits, device.env, (id) => id === root.id);
 	const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
 	const codemode = createCodemodeExtension({
 		sandbox,
 		models: false,
-		namespaces: Object.keys(mcpClients)
+		namespaces: Object.keys(externalMcp)
 			.sort()
 			.map((name) => ({ name: `mcp__${name}`, prefix: `mcp__${name}__` })),
 	});
@@ -187,6 +187,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		codemode,
 		deviceTools,
 		mcp,
+		...(manager?.extension ? [manager.extension] : []),
 		...[...(options.extensions ?? []), delegate].map((extension) => ({
 			...extension,
 			tools: extension.tools?.map((tool) =>

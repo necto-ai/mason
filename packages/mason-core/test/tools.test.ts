@@ -2,106 +2,149 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
-import { obj } from "@earendil-works/pi-schema";
+import { obj, str } from "@earendil-works/pi-schema";
 import { createAgent, ToolResultEntry } from "../index.ts";
 import { script } from "./codemode.ts";
 
-test("default discovery declares codemode only and calls deferred tools from a script without loading", async (t) => {
-	const home = await mkdtemp(join(tmpdir(), "mason-codemode-"));
+async function homeFor(t: TestContext) {
+	const home = await mkdtemp(join(tmpdir(), "mason-tools-"));
 	t.after(() => rm(home, { recursive: true, force: true }));
-	const faux = [
-		script(
-			'const found = await searchTools("bash");\n' +
-				'if (!found.some((tool) => tool.name === "bash")) throw new Error("bash not found");\n' +
-				'return (await tools.bash({ command: "echo discovered" })).output;',
-		),
-		"done",
-	];
-	const { agent } = await createAgent({ home, storage: "memory", faux });
+	return home;
+}
+
+const greeter = defineExtension({
+	name: "greeter",
+	tools: [
+		defineTool({
+			name: "greet",
+			description: "Greet someone by name.",
+			parameters: obj({ name: str() }),
+			async execute({ name }) {
+				return { output: [{ type: "text", text: `Hello, ${name}!` }] };
+			},
+		}),
+	],
+});
+
+test("a fresh conversation declares codemode and device tools directly", async (t) => {
+	const home = await homeFor(t);
+	const { agent } = await createAgent({
+		home,
+		storage: "memory",
+		faux: [
+			{ call: "bash", arguments: { command: "echo direct" } },
+			"done",
+			script(
+				'const found = await searchTools("bash");\n' +
+					'if (found.some((tool) => tool.name === "bash")) throw new Error("device tool leaked into codemode");\n' +
+					'return "clean";',
+			),
+			"checked",
+		],
+	});
 	try {
 		const initial = await agent.conversation.agent(context);
 		assert.deepEqual(
 			initial.tools.map((tool) => tool.name),
-			["codemode"],
+			["codemode", "bash", "read_image"],
 		);
-		assert.deepEqual(
-			initial.deferred.map((tool) => tool.name),
-			["bash", "read_image", "delegate"],
-		);
-		assert.equal((await (await agent.submit("Discover", "followUp")).wait(context)).status, "done");
-		assert.match(JSON.stringify((await agent.entries()).filter(ToolResultEntry.is)), /discovered/);
-		assert.deepEqual(
-			(await agent.conversation.agent(context)).tools.map((tool) => tool.name),
-			["codemode"],
-		);
+		assert.ok(!initial.deferred.some((tool) => tool.name === "bash" || tool.name === "read_image"));
+		assert.equal((await (await agent.submit("Run bash directly", "followUp")).wait(context)).status, "done");
+		assert.match(JSON.stringify((await agent.entries()).filter(ToolResultEntry.is)), /direct/);
+		assert.equal((await (await agent.submit("Check codemode catalog", "followUp")).wait(context)).status, "done");
+		assert.match(JSON.stringify((await agent.entries()).filter(ToolResultEntry.is).at(-1)), /clean/);
 	} finally {
 		await agent.close();
 	}
 });
 
-test("an embedder can opt into tool_search through extensions", async (t) => {
-	const home = await mkdtemp(join(tmpdir(), "mason-tool-search-"));
-	t.after(() => rm(home, { recursive: true, force: true }));
+test("codemode searches and calls integration tools but not device or routine tools", async (t) => {
+	const home = await homeFor(t);
+	const mcp = {
+		calendar: {
+			async listTools() {
+				return [{ name: "lookup", description: "Look up a calendar record", inputSchema: { type: "object" } }];
+			},
+			async callTool() {
+				return { content: [{ type: "text" as const, text: "room B" }] };
+			},
+		},
+	};
+	const code = [
+		'const calendar = await searchTools("lookup");',
+		'if (!calendar.some((tool) => tool.name === "mcp__calendar__lookup")) throw new Error("MCP tool missing");',
+		'const greet = await searchTools("greet");',
+		'if (!greet.some((tool) => tool.name === "greet")) throw new Error("extension tool missing");',
+		'for (const name of ["bash", "read_image", "list_routines", "set_routine"]) {',
+		"  const found = await searchTools(name);",
+		'  if (found.some((tool) => tool.name === name)) throw new Error(name + " leaked into codemode");',
+		"}",
+		'return (await tools.mcp__calendar__lookup({})) + " | " + (await tools.greet({ name: "Mason" }));',
+	].join("\n");
 	const { agent } = await createAgent({
 		home,
 		storage: "memory",
-		extensions: [createToolSearchExtension()],
-		faux: [{ call: "tool_search", arguments: { query: "bash", limit: 1 } }, "done"],
+		routines: true,
+		mcp,
+		extensions: [greeter],
+		faux: [script(code), "done"],
 	});
 	try {
+		const initial = await agent.conversation.agent(context);
 		assert.deepEqual(
-			(await agent.conversation.agent(context)).tools.map((tool) => tool.name),
-			["codemode", "tool_search"],
+			initial.tools.map((tool) => tool.name).sort(),
+			["bash", "codemode", "list_routines", "read_image", "set_routine"].sort(),
 		);
-		assert.equal((await (await agent.submit("Load bash", "followUp")).wait(context)).status, "done");
-		assert.deepEqual(
-			(await agent.conversation.agent(context)).tools.map((tool) => tool.name),
-			["codemode", "tool_search", "bash"],
-		);
+		assert.ok(!initial.deferred.some((tool) => tool.name.startsWith("mcp__mason__")));
+		assert.equal((await (await agent.submit("Use integrations", "followUp")).wait(context)).status, "done");
+		const result = (await agent.entries()).filter(ToolResultEntry.is).at(-1);
+		assert.match(JSON.stringify(result), /room B \| Hello, Mason!/);
 	} finally {
 		await agent.close();
 	}
 });
 
-test("a default reopen drops tools loaded through an opt-in tool_search", async (t) => {
-	const home = await mkdtemp(join(tmpdir(), "mason-tool-search-reopen-"));
-	t.after(() => rm(home, { recursive: true, force: true }));
+test("an embedder can opt into tool_search for deferred integration tools", async (t) => {
+	const home = await homeFor(t);
+	const search = createToolSearchExtension();
 	const { agent } = await createAgent({
 		home,
-		extensions: [createToolSearchExtension()],
-		faux: [{ call: "tool_search", arguments: { query: "bash", limit: 1 } }, "done"],
+		extensions: [greeter, search],
+		faux: [{ call: "tool_search", arguments: { query: "greet", limit: 1 } }, "done"],
 	});
 	try {
-		assert.equal((await (await agent.submit("Load bash", "followUp")).wait(context)).status, "done");
+		const initial = await agent.conversation.agent(context);
+		assert.deepEqual(
+			initial.tools.map((tool) => tool.name),
+			["codemode", "bash", "read_image", "tool_search"],
+		);
+		assert.ok(initial.deferred.some((tool) => tool.name === "greet"));
+		assert.equal((await (await agent.submit("Load greet", "followUp")).wait(context)).status, "done");
 		assert.deepEqual(
 			(await agent.conversation.agent(context)).tools.map((tool) => tool.name),
-			["codemode", "tool_search", "bash"],
+			["codemode", "bash", "read_image", "tool_search", "greet"],
 		);
 	} finally {
 		await agent.close();
 	}
-	const { agent: optedIn } = await createAgent({
-		home,
-		extensions: [createToolSearchExtension()],
-		faux: true,
-	});
+	const { agent: optedIn } = await createAgent({ home, extensions: [greeter, search], faux: true });
 	try {
 		assert.deepEqual(
 			(await optedIn.conversation.agent(context)).tools.map((tool) => tool.name),
-			["codemode", "tool_search", "bash"],
+			["codemode", "bash", "read_image", "tool_search", "greet"],
 		);
 	} finally {
 		await optedIn.close();
 	}
-	const { agent: reopened } = await createAgent({ home, faux: true });
+	const { agent: reopened } = await createAgent({ home, extensions: [greeter], faux: true });
 	try {
 		assert.deepEqual(
 			(await reopened.conversation.agent(context)).tools.map((tool) => tool.name),
-			["codemode"],
+			["codemode", "bash", "read_image"],
 		);
 	} finally {
 		await reopened.close();
@@ -109,8 +152,7 @@ test("a default reopen drops tools loaded through an opt-in tool_search", async 
 });
 
 test("an unrelated model-only extension stays deferred and does not preserve loaded tools on reopen", async (t) => {
-	const home = await mkdtemp(join(tmpdir(), "mason-model-only-"));
-	t.after(() => rm(home, { recursive: true, force: true }));
+	const home = await homeFor(t);
 	const unrelated = defineExtension({
 		name: "unrelated",
 		tools: [
@@ -130,7 +172,7 @@ test("an unrelated model-only extension stays deferred and does not preserve loa
 		const initial = await fresh.conversation.agent(context);
 		assert.deepEqual(
 			initial.tools.map((tool) => tool.name),
-			["codemode"],
+			["codemode", "bash", "read_image"],
 		);
 		assert.ok(initial.deferred.some((tool) => tool.name === "ping"));
 	} finally {
@@ -138,11 +180,12 @@ test("an unrelated model-only extension stays deferred and does not preserve loa
 	}
 	const { agent: loaded } = await createAgent({
 		home,
-		extensions: [createToolSearchExtension()],
-		faux: [{ call: "tool_search", arguments: { query: "bash", limit: 1 } }, "done"],
+		storage: "memory",
+		extensions: [unrelated, createToolSearchExtension()],
+		faux: [{ call: "tool_search", arguments: { query: "ping", limit: 1 } }, "done"],
 	});
 	try {
-		assert.equal((await (await loaded.submit("Load bash", "followUp")).wait(context)).status, "done");
+		assert.equal((await (await loaded.submit("Load ping", "followUp")).wait(context)).status, "done");
 	} finally {
 		await loaded.close();
 	}
@@ -150,7 +193,7 @@ test("an unrelated model-only extension stays deferred and does not preserve loa
 	try {
 		assert.deepEqual(
 			(await reopened.conversation.agent(context)).tools.map((tool) => tool.name),
-			["codemode"],
+			["codemode", "bash", "read_image"],
 		);
 	} finally {
 		await reopened.close();

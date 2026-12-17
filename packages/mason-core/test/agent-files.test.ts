@@ -13,8 +13,8 @@ test("read_image returns an attachment, never text disguised as an image", async
 		home,
 		storage: "memory",
 		faux: [
-			script('return await tools.read_image({ path: "text.png" });'),
-			script('const r = await tools.read_image({ path: "image.png" }); image(r); return "ok";'),
+			{ call: "read_image", arguments: { path: "text.png" } },
+			{ call: "read_image", arguments: { path: "image.png" } },
 			"done",
 		],
 	});
@@ -72,23 +72,23 @@ test("the MCP prompt shows a bounded server list, not schemas; discovery needs n
 		const initial = await agent.conversation.agent(context);
 		assert.deepEqual(
 			initial.tools.map((t) => t.name),
-			["codemode"],
+			["codemode", "bash", "read_image"],
 		);
 		assert.deepEqual(
 			initial.deferred.map((t) => t.name),
-			["bash", "read_image", ...Object.keys(mcp).map((s) => `mcp__${s}__lookup`), "delegate"],
+			[...Object.keys(mcp).map((s) => `mcp__${s}__lookup`), "delegate"],
 		);
 		await (await agent.submit("Look up the record", "followUp")).wait(context);
 		const entries = await agent.entries();
 		const first = entries.find(SystemEntry.is)?.model?.[0];
 		assert.equal(first?.role, "system");
-		assert.match(first.sections?.tools ?? "", /13 deferred tools/);
+		assert.match(first.sections?.tools ?? "", /11 deferred tools/);
 		assert.match(first.sections?.tools ?? "", /server0.*server7 and 2 more/);
 		assert.doesNotMatch(JSON.stringify(first), /server9|lookup record/);
 		assert.match(JSON.stringify(entries.filter(ToolResultEntry.is)), /record from 9/);
 		assert.deepEqual(
 			(await agent.conversation.agent(context)).tools.map((t) => t.name),
-			["codemode"],
+			["codemode", "bash", "read_image"],
 		);
 	} finally {
 		await agent.close();
@@ -97,7 +97,7 @@ test("the MCP prompt shows a bounded server list, not schemas; discovery needs n
 	try {
 		assert.deepEqual(
 			(await agent.conversation.agent(context)).tools.map((t) => t.name),
-			["codemode"],
+			["codemode", "bash", "read_image"],
 		);
 	} finally {
 		await agent.close();

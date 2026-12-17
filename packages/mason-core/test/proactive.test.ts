@@ -8,7 +8,7 @@ import { createAgent, ToolResultEntry } from "../index.ts";
 import { type ChatRequest, chatFixture, reply, systemPrompt } from "./chat-fixture.ts";
 import { script } from "./codemode.ts";
 
-test("the model sees lookup, interruption and consent rules, and only codemode is declared", async (t) => {
+test("the model sees lookup, interruption and consent rules, and device tools are declared directly", async (t) => {
 	const home = await mkdtemp(join(tmpdir(), "mason-lookup-"));
 	t.after(() => rm(home, { recursive: true, force: true }));
 	const requests: ChatRequest[] = [];
@@ -54,15 +54,15 @@ test("the model sees lookup, interruption and consent rules, and only codemode i
 	assert.match(prompt, /material.*blocker/i);
 	assert.match(prompt, /evidence.*not authorization/i);
 	assert.match(prompt, /exact action.*authenticated user.*denial.*ambiguity.*quoted/i);
-	assert.match(prompt, /Use codemode with searchTools\(\) to discover 3 deferred tools/);
+	assert.match(prompt, /Use codemode with searchTools\(\) to discover 1 deferred tool/);
 	assert.doesNotMatch(prompt, /internal_only/);
 	assert.deepEqual(
 		first!.tools?.map((t) => t.function.name),
-		["codemode"],
+		["codemode", "bash", "read_image"],
 	);
 	assert.deepEqual(
 		second!.tools?.map((t) => t.function.name),
-		["codemode"],
+		["codemode", "bash", "read_image"],
 	);
 	const result = (await agent.entries())
 		.filter(ToolResultEntry.is)

@@ -50,11 +50,13 @@ To opt in for the repository TUI, run `npm run tui --prefix packages/mason-core 
 
 ## Tool discovery
 
-A fresh conversation declares only [`codemode`](configuration.md#tools). Coding, memory, extension and MCP tools are
-deferred: inside a codemode script, find them with `searchTools()`, inspect them with `describeTool()` or
-`describeNamespace()`, and call them as `await tools.<name>(args)`. No load step is needed, and a call does not add the
-tool to the model's declared list or persist across a reopen. Pi respects `callers: ["tools"]`: those tools are not
-model-discoverable. The tools section counts the deferred tools available to scripts.
+A fresh conversation declares [`codemode`, `bash` and `read_image`](configuration.md#tools) directly. `codemode` is
+the discovery and call surface for external integrations: MCP servers and opt-in extension tools are deferred, and
+inside a codemode script the model finds them with `searchTools()`, inspects them with `describeTool()` or
+`describeNamespace()`, and calls them as `await tools.<name>(args)`. No load step is needed, and a call does not add the
+tool to the model's declared list or persist across a reopen. Device tools and native routine tools are declared
+directly and are not part of codemode's searchable or callable catalog. Pi respects `callers: ["tools"]`: those tools
+are not model-discoverable. The tools section counts the deferred integration tools available to scripts.
 
 Pass already connected Pi `McpClient` instances as `createAgent({ mcp: { calendar: client } })`. The caller
 owns connection, authentication and shutdown. Mason lists tools once on open and exposes them as
@@ -65,8 +67,9 @@ appear in the tools section. Reopen to refresh the catalog. `mason` is reserved 
 
 Set `routines: true` only on a trusted device. This enables scheduled execution of **agent-editable code** with
 the device account's permissions. Do not run these scripts as host extensions. The agent uses Bash for files and
-searches the `mason` MCP for `set_routine` and `list_routines`. The [offline example](../../../examples/routines/main.mts)
-installs a [plain skill](../../../examples/routines/skills/watch/SKILL.md) and runs one watcher:
+calls the native `list_routines` and `set_routine` tools directly; they are not discovered through codemode. The
+[offline example](../../../examples/routines/main.mts) installs a
+[plain skill](../../../examples/routines/skills/watch/SKILL.md) and runs one watcher:
 
 ```sh
 node examples/routines/main.mts
@@ -133,7 +136,7 @@ A `wake` joins the conversation. A `log` instead goes into the local receipt day
 an array of event receipts beside the unchanged Markdown log. The internal journal remains the source for replay.
 A projection error stops delivery until reopen rather than dropping a receipt.
 
-Both normal turns and dreams can use `mcp__mason__test_event_filter` with `{prompt, event: {id, kind,
+Both normal turns and dreams can call the native `test_event_filter` tool with `{prompt, event: {id, kind,
 summary, source, at}}` (`at` in Unix ms). It uses the same Pi `models.classify` call as live routing but does not
 route, journal or save anything. Only an edit to `event-filter.txt` changes live decisions.
 
