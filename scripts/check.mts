@@ -4,14 +4,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { AssistantEntry, createAgent, ToolResultEntry } from "../packages/mason-core/index.ts";
 
-const bash = (command: string) => ({
-	call: "codemode",
-	arguments: {
-		code: `const result = await tools.bash(${JSON.stringify({ command })});
-if (result.exitCode !== 0) throw new Error(result.output || "bash failed");
-return result.output;`,
-	},
-});
+const bash = (command: string) => ({ call: "bash", arguments: { command } });
 const readProfile = bash("cat ../profile.md");
 
 const home = await mkdtemp(join(tmpdir(), "mason-check-"));
@@ -29,8 +22,8 @@ const { agent } = await createAgent({
 });
 try {
 	const initial = await agent.conversation.agent(context);
-	if (initial.tools.map((tool) => tool.name).join(",") !== "codemode") {
-		throw new Error("expected only codemode to be offered initially");
+	if (initial.tools.map((tool) => tool.name).join(",") !== "codemode,bash,read_image") {
+		throw new Error("expected codemode, bash and read_image to be offered initially");
 	}
 	await writeFile(join(home, "agent", "profile.md"), "They are a boat builder.\n");
 	const submission = await agent.submit("hello, who are you?", "followUp");

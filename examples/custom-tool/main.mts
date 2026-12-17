@@ -36,7 +36,7 @@ return await tools.greet({ name: "Mason" });`,
 		const initial = await agent.conversation.agent(BACKGROUND_CONTEXT);
 		assert.deepEqual(
 			initial.tools.map((tool) => tool.name),
-			["codemode"],
+			["codemode", "bash", "read_image"],
 		);
 		const submission = await agent.submit("Greet Mason.", "followUp");
 		assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");

@@ -13,11 +13,17 @@ const Schedule = defineDoc<{ items: Routine[] }>({
 	initial: () => ({ items: [] }),
 	checkpointWhen: () => true,
 });
+const listSchema = obj({});
 const setSchema = obj({
 	name: str({ pattern: "^[a-z0-9][a-z0-9_-]{0,47}$" }),
 	everySeconds: int({ minimum: 0, maximum: 31_536_000 }),
 });
+const filterSchema = obj({
+	prompt: str(),
+	event: obj({ id: str(), kind: str(), summary: str(), source: str(), at: int({ description: "Unix ms" }) }),
+});
 const validSchedule = compile(setSchema).check;
+const output = (text: string) => [{ type: "text" as const, text }];
 
 export function createRoutines(root: () => Conversation, memory: DeviceMemory): MasonExtension {
 	let wake = Promise.withResolvers<void>();
@@ -29,6 +35,7 @@ export function createRoutines(root: () => Conversation, memory: DeviceMemory): 
 		name: "list_routines",
 		description: "List scheduled device watchers and their next due times (Unix ms).",
 		parameters: obj({}),
+		callers: ["model"],
 		async execute(_args, _api, context) {
 			const items = await root().commit(
 				async (tx) => (await tx.doc(Schedule)).items.map((routine) => ({ ...routine })),
@@ -41,6 +48,7 @@ export function createRoutines(root: () => Conversation, memory: DeviceMemory): 
 		name: "set_routine",
 		description: `Schedule a Bash watcher. Write ${memory.root}/routines/<name>.sh first. Runs immediately then everySeconds (0 stops it). $1 is the scheduled Unix ms. Print nothing or one JSON event {id, kind, summary} with a stable id.`,
 		parameters: setSchema,
+		callers: ["model"],
 		async execute(args, _api, context) {
 			if (!validSchedule(args)) throw new TypeError("Invalid routine name or interval");
 			if (args.everySeconds > 0) await memory.checkRoutine(args.name, context);

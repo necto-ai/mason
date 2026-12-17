@@ -64,7 +64,7 @@ test("routines are native model tools only when enabled; agent.mcp exposes no ro
 		const state = await plain.agent.conversation.agent(context);
 		assert.deepEqual(
 			state.tools.map((tool) => tool.name),
-			["codemode"],
+			["codemode", "bash", "read_image"],
 		);
 		assert.ok(!state.deferred.some((tool) => tool.name === "list_routines" || tool.name === "set_routine"));
 		assert.equal((plain.agent as { mcp?: unknown }).mcp, undefined);
@@ -81,7 +81,7 @@ test("routines are native model tools only when enabled; agent.mcp exposes no ro
 		const state = await agent.conversation.agent(context);
 		assert.deepEqual(
 			state.tools.map((tool) => tool.name),
-			["codemode", "list_routines", "set_routine"],
+			["codemode", "bash", "read_image", "list_routines", "set_routine"],
 		);
 		assert.ok(
 			!state.callable.some((tool) => tool.name.startsWith("mcp__mason__")) &&

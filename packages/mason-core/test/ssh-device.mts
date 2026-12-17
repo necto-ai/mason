@@ -8,10 +8,11 @@ import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/conte
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { createAgent, type FauxStep, type SshDeviceOptions, ToolResultEntry } from "../index.ts";
 import { chatFixture, reply, systemPrompt } from "./chat-fixture.ts";
-import { script } from "./codemode.ts";
 
-const bash = (command: string, options: { readonly timeout?: number } = {}) =>
-	script(`const result = await tools.bash(${JSON.stringify({ command, ...options })}); return result.output;`);
+const bash = (command: string, options: { readonly timeout?: number } = {}): FauxStep => ({
+	call: "bash",
+	arguments: { command, ...options },
+});
 
 const [fixture, port, user] = process.argv.slice(2);
 assert.ok(fixture && port && user, "Usage: node ssh-device.mts <fixture directory> <port> <user>");
@@ -111,14 +112,14 @@ await run(
 assert.equal(await readFile(join(ssh.workspaceDir, "from-device"), "utf8"), join(fixture, "device-home"));
 await assert.rejects(readFile(join(fixture, "host-healthy", "agent", "workspace", "from-device")), /ENOENT/);
 assert.match(
-	await run("ordinary-error", ssh, script('return await tools.read_image({ path: "missing-file.txt" });')),
+	await run("ordinary-error", ssh, { call: "read_image", arguments: { path: "missing-file.txt" } }),
 	/no such file/i,
 );
 assert.match(await run("command-timeout", ssh, bash("sleep 3", { timeout: 1 })), /Command timed out/);
 
 const refusedSteps: readonly [string, FauxStep][] = [
 	["bash", bash("echo must-not-run")],
-	["read_image", script('return await tools.read_image({ path: "from-device" });')],
+	["read_image", { call: "read_image", arguments: { path: "from-device" } }],
 ];
 for (const name of ["missing", "changed"]) {
 	const device = { ...ssh, knownHostsFile: join(fixture, `${name}_known_hosts`) };

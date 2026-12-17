@@ -76,7 +76,7 @@ test(
 			);
 			assert.deepEqual(
 				requests[0]!.tools?.map((t) => t.function.name),
-				["codemode"],
+				["codemode", "bash", "read_image"],
 			);
 			assert.ok(requests[0]!.tools?.every((tool) => !tool.function.name.startsWith("memory_")));
 			assert.match(systemPrompt(requests[1]!), /invoices in green/);

@@ -50,12 +50,13 @@ To opt in for the repository TUI, run `npm run tui --prefix packages/mason-core 
 
 ## Tool discovery
 
-A fresh conversation declares only [`codemode`](configuration.md#tools), plus the native `list_routines` and
-`set_routine` tools when `routines: true`. Coding, memory, extension and MCP tools are
-deferred: inside a codemode script, find them with `searchTools()`, inspect them with `describeTool()` or
-`describeNamespace()`, and call them as `await tools.<name>(args)`. No load step is needed, and a call does not add the
-tool to the model's declared list or persist across a reopen. Pi respects `callers: ["tools"]`: those tools are not
-model-discoverable. The tools section counts the deferred tools available to scripts.
+A fresh conversation declares [`codemode`, `bash` and `read_image`](configuration.md#tools) directly. `codemode` is
+the discovery and call surface for external integrations: MCP servers and opt-in extension tools are deferred, and
+inside a codemode script the model finds them with `searchTools()`, inspects them with `describeTool()` or
+`describeNamespace()`, and calls them as `await tools.<name>(args)`. No load step is needed, and a call does not add the
+tool to the model's declared list or persist across a reopen. Device tools and native routine tools are declared
+directly and are not part of codemode's searchable or callable catalog. Pi respects `callers: ["tools"]`: those tools
+are not model-discoverable. The tools section counts the deferred integration tools available to scripts.
 
 Pass already connected Pi `McpClient` instances as `createAgent({ mcp: { calendar: client } })`. The caller
 owns connection, authentication and shutdown. Mason lists tools once on open and exposes them as
@@ -65,9 +66,9 @@ appear in the tools section. Reopen to refresh the catalog.
 ### Device routines
 
 Set `routines: true` only on a trusted device. This enables scheduled execution of **agent-editable code** with
-the device account's permissions. Do not run these scripts as host extensions. Mason installs a native `routines`
-extension with `list_routines` and `set_routine` directly offered to the model, not hidden behind codemode or an MCP
-server. The [offline example](../../../examples/routines/main.mts)
+the device account's permissions. Do not run these scripts as host extensions. The agent uses Bash for files and
+Mason installs a native `routines` extension with `list_routines` and `set_routine` directly offered to the model, not
+hidden behind codemode or an MCP server. The [offline example](../../../examples/routines/main.mts)
 installs a [plain skill](../../../examples/routines/skills/watch/SKILL.md) and runs one watcher:
 
 ```sh

@@ -19,8 +19,8 @@ const image = defineTool({
 export const deviceTools = defineExtension({
 	name: "device",
 	tools: [
-		{ ...createBashTool(), deferred: true },
-		{ ...image, deferred: true },
+		{ ...createBashTool(), callers: ["model"] },
+		{ ...image, callers: ["model"] },
 	],
 });
 
