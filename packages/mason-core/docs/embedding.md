@@ -50,6 +50,13 @@ Use `agent.entries(limit?)` for an ascending transcript read (50 entries by defa
 view includes transcript entries and live, inbox, and usage documents. Always `await agent.close()` during shutdown.
 See [the terminal chat example](../../../examples/tui/main.mts) for a client that renders this view.
 
+Compaction is pi-durable's: call `await agent.compact()` to summarize older active context manually. Before every
+threshold, overflow or manual compaction, Mason flushes a bounded raw excerpt under `agent/log/raw/`, dated notes to
+`agent/log/YYYY-MM-DD.md`, and open `issues.md` to the device memory files, so unresolved items stay in the next
+request's `<memory>` block. The flush is range-keyed and idempotent; if the device or model pass fails or times out,
+compaction still proceeds and a later flush covers the unflushed entries. Memory upkeep is an ordinary routine plus
+skill; see [Configuration](configuration.md#compaction-flush-and-dream-routines).
+
 ## Shared files
 
 Files are ordinary filesystem objects on the execution device, not Mason resources. A deployment may mount or

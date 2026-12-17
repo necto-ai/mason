@@ -9,14 +9,7 @@ import { createAgent, type EntryRecord } from "../../packages/mason-core/index.t
 // This temporary directory stands in for that mount and for the embedder's file backend.
 const files = await mkdtemp(join(tmpdir(), "mason-shared-files-"));
 const home = await mkdtemp(join(tmpdir(), "mason-shared-home-"));
-const bash = (command: string) => ({
-	call: "codemode",
-	arguments: {
-		code: `const result = await tools.bash(${JSON.stringify({ command })});
-if (result.exitCode !== 0) throw new Error(result.output || "bash failed");
-return result.output;`,
-	},
-});
+const bash = (command: string) => ({ call: "bash", arguments: { command } });
 const answerText = (entry: EntryRecord | undefined) => {
 	const message = entry?.model?.[0];
 	if (message?.role !== "assistant") return undefined;

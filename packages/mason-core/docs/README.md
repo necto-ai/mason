@@ -8,6 +8,7 @@ live state. Its conversation resumes from the same home when you reopen it.
 - [Terminal chat](../../../examples/tui/main.mts) — an in-process client with live conversation updates.
 - [Custom tool](../../../examples/custom-tool/main.mts) — a scripted turn that calls an application tool offline.
 - [Calendar event feed](../../../examples/events/main.mts) — a service that emits events to wake the agent.
+- [Dream routine](../../../examples/dream/main.mts) — a routine event that wakes the agent to curate memory, skills and issues.
 
 [Run the repository examples](getting-started.md).
 

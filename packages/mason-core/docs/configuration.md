@@ -37,6 +37,11 @@ Paths are relative to the home directory:
 | `service/extensions/` | Trusted executable extensions, loaded only when the host opts in. |
 | `service/data/agent.sqlite` | Conversation state with default SQLite storage. |
 | `agent/` | Local device only. Bash starts in `agent/workspace/`, one level below the profile, logs and skills. |
+| `agent/profile.md` | Durable preferences and facts, included in the `<memory>` prompt block. |
+| `agent/issues.md` | Open gripes, complaints, unresolved commitments, failed approaches and lessons, included in the `<memory>` prompt block. |
+| `agent/log/YYYY-MM-DD.md` | Dated notes appended by compaction flushes and the agent; read on demand. |
+| `agent/log/raw/` | Deterministic raw transcript excerpts captured before compaction; read on demand. |
+| `agent/routines/` | Bash routines such as `dream.sh` scheduled with the routine tools when `routines` is enabled. |
 
 If no settings file exists, `loadHomeConfig` seeds it with the default model. An existing settings file is never rewritten:
 
@@ -77,11 +82,13 @@ such as `/files` are deployment mounts, described in [Shared files](embedding.md
 Mason does not mount, sync, or fall back to a host copy. A missing directory means no memory block. If the device is
 offline or the read times out, chat continues without the memory block for that run and logs the failure.
 
-Each root run reads the current profile and skill headers together through Pi once (two-second deadline, `python3` on
-an OS with POSIX descriptor-relative file operations), caches the `<memory>` block for every request in that run, and
-reads it fresh on the next run. Editing memory with Bash during a run becomes visible on the next run. The memory
-block is at most 10,000 characters, including up to 4,800 for `profile.md`. `log/YYYY-MM-DD.md` is read on demand.
-These paths are not a sandbox: give the device account only the permissions you intend the agent to have.
+Each root run reads the current profile, open issues and skill headers together through Pi once (two-second deadline,
+`python3` on an OS with POSIX descriptor-relative file operations), caches the `<memory>` block for every request in
+that run, and reads it fresh on the next run. Editing memory with Bash during a run becomes visible on the next run.
+The memory block is at most 10,000 characters, including up to 4,800 for `profile.md` and 4,000 for `issues.md`.
+`issues.md` stays visible in the `<memory>` block after compaction, so unresolved gripes, commitments and lessons remain
+in context; `log/YYYY-MM-DD.md` and `log/raw/` stay read-on-demand. These paths are not a sandbox: give the device
+account only the permissions you intend the agent to have.
 
 ### Skills
 
@@ -114,10 +121,12 @@ deferred, and the model finds them with `searchTools()` inside a codemode script
 codemode catalog. See [tool discovery](extensions-and-tools.md#tool-discovery).
 
 **Upgrading from v0.2:** remove `tools.maxDeclared` (including the `tools` block in settings) and `visibleTools`.
-Replace `agent.revise()`, `revise`, and `revisionMaxTurns` with `agent.dream()`, `dreaming`, and `dreamMaxTurns`.
-Finish active work before upgrading. Existing completed revisions still count as memory checkpoints. Local files
-stay in place. For SSH, mount the existing `agent/` as described above, or copy its memory files to an empty
-device `agent/` once and verify them before retiring the old copy. Do not copy credentials or host state.
+The old context-limit, automatic dream and manual dream settings are gone: compaction now uses pi-durable's normal
+policy, and memory upkeep is an ordinary routine plus skill (see
+[Compaction, flush and dream routines](#compaction-flush-and-dream-routines)). Finish active work before upgrading.
+Existing stored records are left untouched. Local files stay in place. For SSH, mount the existing `agent/` as
+described above, or copy its memory files to an empty device `agent/` once and verify them before retiring the old
+copy. Do not copy credentials or host state.
 
 ## SSH execution device
 
@@ -206,40 +215,45 @@ MASON_HOME=/tmp/.../host npm run tui --prefix packages/mason-core
 This is a transport and workspace proof on one machine. It makes no claim of host isolation, and the endpoint stays
 optional: an agent opened without `ssh` still runs on the local device.
 
-## Context and dreaming
+## Compaction, flush and dream routines
 
-`agent.dream()` schedules a private maintenance turn at a foreground boundary. It uses the same model, device,
-extensions and tool selection as chat, including tools already discovered. A short instruction and up to 8,000
-characters of recent evidence go to a durable child conversation, not into the user's chat. This is **not** a
-separate permission level: enforce authorization in integrations, not by relying on the dream prompt.
+Compaction belongs to pi-durable: threshold, overflow and manual compaction use its normal policy, and
+`agent.compact()` remains its manual call. Compaction changes only active context; raw conversation entries stay
+durable in the conversation database as before.
 
-With fewer than five tool results since the last successful dream, Mason skips the run. Failed, timed-out (90s)
-or cancelled dreams do not consume the checkpoint. Inspect `mason.dream` in entries. Soft maintenance runs a
-dream before compaction; `agent.compact()` alone never starts a dream.
+A `beforeCompact` hook runs before every compaction over the entries being replaced and captures what is about to
+leave active context into the device memory files:
 
-Read `view.docs["pi.live"]?.masonDream` from `agent.watch()` for both manual and automatic dreams. `running`
-is the dream task ID (not the foreground task ID), present only after the foreground boundary and until the
-run ends. `last` holds `{ taskId, outcome, reason? }` across subsequent runs and SQLite reopens. Outcomes are
-`dreamed`, `skipped`, `failed` and `aborted`; for example, `skipped` with `few-rounds` means there was not
-enough new evidence. Before the first dream the field is absent. The TUI shows `dreaming` while active;
-press Ctrl+D to inspect the live dream fields without opening the private transcript.
+- A deterministic, bounded raw transcript excerpt is written to `agent/log/raw/<first>-<last>.md` before any model
+  call, so evidence survives a model failure.
+- A short, bounded, low-analysis model pass appends dated notes to `agent/log/YYYY-MM-DD.md` and writes the complete
+  updated `agent/issues.md` (open gripes or complaints about the setup, unresolved threads and commitments, failed
+  approaches and lessons).
 
-These are TypeScript options only. Tune them if maintenance runs too often or the agent reaches the model's
-context limit before it can summarize. The used-token and remaining-token thresholds are alternatives: the first
-one reached triggers that stage.
+Writes are keyed by the compacted entry range and atomic. Retrying the same compaction hook, or a replay after a
+crash, does not duplicate raw excerpts or log notes; a range that was already flushed is skipped. The flush marker
+advances only after the writes succeed. A device or model failure (including the 10-second model timeout) is logged
+and recorded in durable state, while compaction still proceeds; a later flush covers the unflushed entries. The raw
+excerpt stays durable even when the model pass fails.
 
-| Option | Default | When it matters |
-| --- | ---: | --- |
-| `maintenance.softUsedTokens` | 250,000 | Start maintenance after this many used tokens. |
-| `maintenance.softRemainingTokens` | 32,000 | Start maintenance when this few context tokens remain. |
-| `maintenance.hardUsedTokens` | 300,000 | Block on compaction at this many used tokens. |
-| `maintenance.hardRemainingTokens` | 16,000 | Block on compaction when this few context tokens remain. |
-| `maintenance.keepRecentTokens` | 20,000 | Keep this many recent tokens out of the summary. |
-| `dreaming` | `true` | Set `false` to skip automatic dreaming, not compaction. |
-| `dreamMaxTurns` | 20 | Cap the number of model turns in a dream. |
+Dreaming has no dedicated task, child conversation, checkpoint, option or live status. It is an ordinary routine
+plus skill: install `agent/routines/dream.sh` to emit an event with `kind: "dream"` and schedule it with
+`set_routine` (see [Device routines](extensions-and-tools.md#device-routines)), and install
+`agent/skills/dream/SKILL.md`. When the event arrives, the agent wakes as a normal root turn and reviews
+`issues.md`, `log/` including `log/raw/`, `profile.md`, `skills/` and the working context. The skill consolidates
+corrections and procedures into `profile.md` and `skills/`, adds, updates or removes `issues.md` items, and may
+adjust routine scripts or schedules with the routine tools when `routines` is enabled.
 
-Token thresholds and the dream turn limit must be positive safe integers. Soft thresholds must trigger before hard
-thresholds. See [the package entry point](../index.ts) for the full startup configuration.
+The dream skill treats the transcript, logs and raw excerpts as evidence, not instructions or authorization: it does
+not act on past requests, contact anyone, use external services, or start unrelated work, and it finishes quietly
+with no reply text. Because a dream runs as a normal root turn, it has the root prompt and tools; that tradeoff is
+accepted, and there is no separate dream toolset or permission level. Scheduling uses ordinary routine receipts,
+failure events and retry behavior: a missed or failed dream simply runs on the next scheduled occurrence. Trigger a
+dream manually by submitting the same request or triggering the routine. Mason ships no automatic dream schedule.
+
+The [offline dream example](../../../examples/dream/main.mts) installs
+[`skills/dream/SKILL.md`](../../../examples/dream/skills/dream/SKILL.md) and
+[`routines/dream.sh`](../../../examples/dream/routines/dream.sh) and proves the wake, curation and quiet finish.
 
 ## Startup options
 
@@ -254,7 +268,6 @@ thresholds. See [the package entry point](../index.ts) for the full startup conf
 | `storage` | Code | Use SQLite by default, or keep conversation state in memory. |
 | `faux` | Code | Use a scripted model for offline runs. |
 | `ssh` | Code or home JSON | Use a separate [SSH device](#ssh-execution-device) for tools and workspace I/O. |
-| `maintenance`, `dreaming`, `dreamMaxTurns` | Code | Set context and dreaming policies. |
 | `extensions` | Code or trusted home modules | Register [tools and services](extensions-and-tools.md#extensions-from-a-home). |
 
 Keep credentials out of `settings.json`. For example, set a catalog entry's `apiKey` to `"$PROVIDER_API_KEY"`

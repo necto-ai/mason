@@ -31,7 +31,7 @@ const bash = (command: string, options: { readonly timeout?: number } = {}): Fau
 	arguments: { command, ...options },
 });
 
-const open = (steps: readonly FauxStep[]) => createAgent({ home, ssh, faux: steps, dreaming: false });
+const open = (steps: readonly FauxStep[]) => createAgent({ home, ssh, faux: steps });
 
 async function submit(agent: Awaited<ReturnType<typeof open>>["agent"], text: string) {
 	const submission = await agent.submit(text, "followUp");
