@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { LiveDoc } from "@earendil-works/pi-durable";
-import { createAgent, type FauxStep, type SshDeviceOptions, ToolResultEntry } from "../index.ts";
+import {
+	createAgent,
+	type FauxStep,
+	openSkillLibrary,
+	SkillProposalEntry,
+	type SshDeviceOptions,
+	ToolResultEntry,
+} from "../index.ts";
 import { chatFixture, reply, systemPrompt } from "./chat-fixture.ts";
 
 const bash = (command: string, options: { readonly timeout?: number } = {}): FauxStep => ({
@@ -84,7 +91,8 @@ try {
 		assert.match(prompts[1]!, /device-profile/);
 		assert.match(prompts[1]!, /agent\/skills\/invoices\/SKILL.md/);
 		assert.doesNotMatch(prompts[1]!, /Do not preload me|host-only-profile/);
-		assert.match(prompts[2]!, /device-updated/);
+		assert.equal(prompts[2], prompts[1]); // Memory is cached through the tool round.
+		assert.equal((await readFile(join(deviceAgent, "profile.md"), "utf8")).trim(), "device-updated");
 	} finally {
 		await agent.close();
 	}
@@ -103,6 +111,61 @@ try {
 	for (const close of cleanup) close();
 }
 
+// No shared mount and no agent/ directory on this device. The library stays on the service host.
+const library = await openSkillLibrary(join(fixture, "library.sqlite"));
+try {
+	const name = "knots";
+	const markdown = "---\nname: knots\ndescription: Check knots.\n---\nCheck the bowline.";
+	const { agent } = await createAgent({
+		home: join(fixture, "host-author"),
+		ssh,
+		sharedSkills: library.access("propose"),
+		faux: [{ call: "propose_shared_skill", arguments: { name, baseRevision: 0, markdown } }, "done"],
+	});
+	try {
+		await (await agent.submit("Propose", "followUp")).wait(BACKGROUND_CONTEXT);
+		const draft = (await agent.entries()).find(SkillProposalEntry.is)?.data;
+		assert.equal(draft?.markdown, markdown);
+		await library.publish(draft, { approvedBy: "fixture" });
+	} finally {
+		await agent.close();
+	}
+	const home = join(fixture, "host-reader");
+	const workspaceDir = join(fixture, "reader-workspace");
+	await mkdir(workspaceDir);
+	const cleanup: (() => void)[] = [];
+	const requests: string[] = [];
+	await chatFixture(
+		{
+			after: (fn) => {
+				cleanup.push(fn as () => void);
+			},
+		},
+		home,
+		(body, res) => {
+			requests.push(systemPrompt(body));
+			reply(res, requests.length === 1 ? { call: "read_shared_skill", arguments: { name, revision: 1 } } : "done");
+		},
+	);
+	const { agent: reader } = await createAgent({
+		home,
+		ssh: { ...ssh, workspaceDir },
+		sharedSkills: library.access("read"),
+	});
+	try {
+		await (await reader.submit("Read", "followUp")).wait(BACKGROUND_CONTEXT);
+		assert.match(requests[0]!, /shared:knots/);
+		assert.doesNotMatch(requests[0]!, /bowline|library.sqlite/);
+		assert.match(JSON.stringify((await reader.entries()).filter(ToolResultEntry.is)), /Check the bowline/);
+		assert.deepEqual(await readdir(workspaceDir), []);
+		await assert.rejects(readdir(join(home, "agent")), /ENOENT/);
+	} finally {
+		await reader.close();
+		for (const close of cleanup) close();
+	}
+} finally {
+	await library.close();
+}
 await run(
 	"healthy",
 	ssh,

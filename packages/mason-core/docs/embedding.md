@@ -25,7 +25,9 @@ try {
 This uses a scripted model and writes no conversation state to disk. It still creates startup files under
 `~/.mason/offline-demo`. For a real agent, omit `faux` and use the default SQLite storage. Pass a distinct
 `home` for each independent agent; reopening the same home resumes its conversation.
-See [Configuration](configuration.md) to choose a model or load settings from a home.
+See [Configuration](configuration.md) to choose a model or load settings from a home. To share procedures
+without sharing conversations, [attach a reviewed skill library](configuration.md#sharing-reviewed-skills-across-homes)
+or run the [two-home example](../../../examples/shared-skills/main.mts).
 
 ## Prompt and deployment instructions
 
