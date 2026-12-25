@@ -108,6 +108,85 @@ descriptions (up to 1,024 characters) and device paths. It inspects at most 128 
 hyphens for names. Malformed files, symlinks, files over 32 KiB and skills marked `disable-model-invocation: true`
 are omitted. There is no separate user invocation path. Bash can still read the files.
 
+### Sharing reviewed skills across homes
+
+Use one `createAgent` call per private home, one writer per home, and a **separate** SQLite library in a
+host-only directory per sharing group. Multiple processes on the same host can open the same library.
+Use a local filesystem, not a network share. A new library starts empty; its parent directory must exist.
+For example, after provisioning two separate SSH accounts and workspaces:
+
+```ts
+import { createAgent, openSkillLibrary, SkillProposalEntry } from "mason-core";
+
+const library = await openSkillLibrary("/srv/team/skills.sqlite");
+const { agent: writer } = await createAgent({
+  home: "/srv/sessions/a", ssh: deviceA, mcp: clientsA,
+  sharedSkills: library.access("propose"), routines: false,
+});
+const { agent: reader } = await createAgent({
+  home: "/srv/sessions/b", ssh: deviceB, mcp: clientsB,
+  sharedSkills: library.access("read"), routines: false,
+});
+// Run the agents. Close both before calling await library.close().
+```
+
+Omit `sharedSkills` for the default private-only behavior. The [offline example](../../../examples/shared-skills/main.mts)
+runs end to end with temporary local homes and no credentials: `node examples/shared-skills/main.mts`.
+The TUI accepts a library path in `MASON_SKILL_LIBRARY` for read access. This option is not a home JSON setting.
+
+**Discovery.** Each new run mixes private files and up to 128 current library headers (most recently published
+first), alternating within the existing 30-pointer and 10,000-character limits. With both sources the index
+uses `private:rigging` and `shared:rigging`, so a matching name never overwrites a file. The index is bounded;
+not every skill will fit. Bodies are not preloaded. The native `read_shared_skill` tool takes the bare name and
+shown revision. If the head has changed the tool refuses the read; the next run sees the new index. Missing
+device memory does not require a host copy. A library lookup failure does not replace or suppress private memory.
+
+**Proposals.** Only `"propose"` installs `propose_shared_skill`. Its input is a bare name, `baseRevision` (0 for a
+new name) and a complete self-contained Markdown document, not a path. Use the private skill format above with an
+explicit matching name (up to 64 characters), a valid description, and a nonempty body. The 8 KiB header and
+32 KiB file limits apply; disabled skills are rejected. There are no bundled assets or automatic execution.
+The tool records a private `SkillProposalEntry` in the originating conversation. Identical proposals against the
+same base deduplicate, including after a crash. Neither tool is exposed through CodeMode.
+
+**Review and publish.** The host can inspect `SkillProposalEntry.is(entry)` in a watch or page the durable
+history with `agent.conversation.entries` when catching up. Keep review data private. For example, given an entry
+and an authenticated review service supplied by your application:
+
+```ts
+if (SkillProposalEntry.is(entry)) {
+  const proposal = entry.data;
+  const decision = await review(proposal); // check the entire document, including the header
+  if (decision.approved && decision.proposalId === proposal.id) {
+    await library.publish(proposal, { approvedBy: decision.reviewerId });
+  }
+}
+```
+
+The ID binds the exact Markdown, name, base revision and library. It is not a credential. Only the trusted host
+should hold the publisher. Use an opaque reviewer or policy identifier. Publishing is one SQLite transaction.
+A changed base throws `SkillConflictError` with `currentRevision`: inspect the new head and review a new draft.
+After an unknown outcome retry the same proposal and approver; it returns the original revision, even if a newer
+one exists. No action is required to reject a draft. Only published revisions reach the library.
+
+`library.read(name)` returns the latest revision or `undefined`; pass a revision number for history. Host records
+include `approvedBy`, `publishedAt` and `proposalId`. For seeding or rollback, use `library.draft({ name, baseRevision,
+markdown })` with reviewed text (for rollback, the earlier revision's Markdown) and publish against the current
+head. This appends a revision; it does not erase history or remove text already seen by a session.
+
+**Isolation.** Bind the authenticated session to its own home, device, MCP clients and library in application
+code. Root IDs are local to a harness. A persistent home remembers its first library identity and rejects a different
+one on reopen. Omitting access disables the tools, not prior history. A copied database retains its identity and
+data; never clone one to initialize an unrelated group. In-memory conversation storage loses drafts and bindings
+on close.
+
+Mason does not sandbox Bash or authenticate reviewers. A local shell with the service account's permissions can
+bypass tool restrictions by reading or writing files directly. For mutually untrusted sessions, isolate execution
+with separate device accounts or containers over SSH. Keep service homes, other users' files and the library off
+the devices. Do not expose a publisher or unscoped credentials through MCP or extensions. Treat even skill
+descriptions as potential prompt injection. Validate proposals for confidential information, malicious instructions
+and safe reuse before publication; format checks cannot do semantic review. A host-authorized publication is the
+only route from private memory to shared discovery through these APIs.
+
 ## Tools
 
 A fresh conversation declares `codemode`, `bash` and `read_image` directly. Device tools are not deferred: the model
@@ -243,6 +322,12 @@ accepted, and there is no separate dream toolset or permission level. Scheduling
 failure events and retry behavior: a missed or failed dream simply runs on the next scheduled occurrence. Trigger a
 dream manually by submitting the same request or triggering the routine. Mason ships no automatic dream schedule.
 
+With `routines: false`, install only the private dream skill and emit a [service event](extensions-and-tools.md#service-events)
+such as `{ id: "cycle-7", kind: "dream", summary: "Curate memory" }` from a host extension. A steer can join an
+active run; schedule while idle if needed. Compaction never publishes. Dreaming can draft reusable procedures
+when granted proposal access, but preferences, pending work, logs and raw excerpts stay private. A shared
+skill named `dream` does not replace the device's maintenance instructions.
+
 The [offline dream example](../../../examples/dream/main.mts) installs
 [`skills/dream/SKILL.md`](../../../examples/dream/skills/dream/SKILL.md) and
 [`routines/dream.sh`](../../../examples/dream/routines/dream.sh) and proves the wake, curation and quiet finish.
@@ -254,6 +339,7 @@ The [offline dream example](../../../examples/dream/main.mts) installs
 | `home`, `name` | Code | Choose a home path, or a name under `~/.mason` when no path is supplied. |
 | `model` | Code or home JSON | Pick the provider, model, and thinking level. In JSON these are top-level fields. |
 | `mcp` | Code | Supply connected external MCP clients, keyed by server name. |
+| `sharedSkills` | Code | Bind [read or proposal access](#sharing-reviewed-skills-across-homes) to one host-owned library. Omit for private memory only. |
 | `routines` | Code | Opt in to [device watchers](extensions-and-tools.md#device-routines). Off by default. |
 | `soul` | Code | Seed the identity when the home has no soul file. Edit the existing soul file to change it. |
 | `instructions` | Code or home JSON | Optional deployment-specific guidance placed in the fixed deployment-instructions block. |

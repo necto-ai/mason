@@ -37,6 +37,8 @@ import { createRoutines } from "./src/proactive/routines.ts";
 import { compactionFlush } from "./src/prompt/flush.ts";
 import { deviceMemory } from "./src/prompt/memory.ts";
 import { DEFAULT_SOUL, promptExtension } from "./src/prompt/prompt.ts";
+import type { SkillAccess } from "./src/skills/library.ts";
+import { bindSkillLibrary, skillTools } from "./src/skills/tools.ts";
 import { deviceTools, type McpTools, mcpExtension } from "./src/tools/tools.ts";
 
 export type { Context } from "@earendil-works/chord/context";
@@ -58,6 +60,16 @@ export type { FauxStep, ModelSettings } from "./src/config/models.ts";
 export { loadHomeConfig } from "./src/config/settings.ts";
 export type { SshDeviceOptions } from "./src/device/device.ts";
 export type { MasonExtension, ServiceEvent } from "./src/proactive/events.ts";
+export {
+	openSkillLibrary,
+	type SkillAccess,
+	SkillConflictError,
+	type SkillHeader,
+	type SkillLibrary,
+	type SkillProposal,
+	type SkillRevision,
+} from "./src/skills/library.ts";
+export { SkillProposalEntry } from "./src/skills/tools.ts";
 export { serveMason } from "./src/tools/mcp.ts";
 
 export interface AgentOptions {
@@ -76,6 +88,8 @@ export interface AgentOptions {
 	readonly mcp?: Readonly<Record<string, McpTools>>;
 	/** Allow the agent to schedule scripts on its execution device. Off by default. */
 	readonly routines?: boolean;
+	/** Optional access to a host-owned library. The caller opens and closes it. */
+	readonly sharedSkills?: SkillAccess;
 }
 
 export type AgentView = ConversationView & {
@@ -103,10 +117,11 @@ const CODEMODE_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
 const DEFAULT_ENTRIES_LIMIT = 50;
 
 export async function createAgent(options: AgentOptions = {}): Promise<{ agent: Agent; settings: ModelSettings }> {
+	const { sharedSkills } = options;
 	const settings = modelSettings(options.model);
 	const paths = homePaths(options.home ?? defaultHome(options.name));
 	const device = options.ssh === undefined ? localDevice(paths.workspaceDir) : sshDevice(options.ssh);
-	const memory = deviceMemory(device.env, options.ssh ? "agent" : "..");
+	const memory = deviceMemory(device.env, options.ssh ? "agent" : "..", sharedSkills);
 	await ensureHome(paths, options.soul ?? DEFAULT_SOUL, options.ssh === undefined);
 	await ensureCatalog(paths);
 
@@ -147,6 +162,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		deviceTools,
 		mcp,
 		...(routineExtension ? [routineExtension] : []),
+		...(sharedSkills ? [skillTools(sharedSkills)] : []),
 		...conversationExtensions(options.extensions ?? []),
 		promptExtension(paths, {
 			memory,
@@ -203,7 +219,23 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	);
 
 	const root = await harness.root(BACKGROUND_CONTEXT, { agent: setup() });
-	await root.commit((tx) => configure(tx, root.id, setup()), BACKGROUND_CONTEXT);
+	async function shutdown(context: Context) {
+		try {
+			await harness.close(context);
+		} finally {
+			device.close();
+			await sandbox.close();
+		}
+	}
+	try {
+		await root.commit(async (tx) => {
+			if (sharedSkills) await bindSkillLibrary(tx, sharedSkills);
+			return configure(tx, root.id, setup());
+		}, BACKGROUND_CONTEXT);
+	} catch (error) {
+		await shutdown(BACKGROUND_CONTEXT);
+		throw error;
+	}
 	harness.resume();
 	const services = await startEvents(harness, root, sources);
 	const agent: Agent = {
@@ -226,12 +258,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		},
 		async close(context = BACKGROUND_CONTEXT) {
 			await services?.close();
-			try {
-				await harness.close(context);
-			} finally {
-				device.close();
-				await sandbox.close();
-			}
+			await shutdown(context);
 		},
 	};
 	return { agent, settings };

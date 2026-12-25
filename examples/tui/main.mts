@@ -9,7 +9,10 @@ import { statusLine } from "./status.mts";
 Ui.initTheme();
 const home = process.env.MASON_HOME ?? join(homedir(), ".mason", "tui");
 const config = await Mason.loadHomeConfig(home, { extensions: process.argv.includes("--extensions") });
-const { agent, settings } = await Mason.createAgent(config);
+const library = process.env.MASON_SKILL_LIBRARY
+	? await Mason.openSkillLibrary(process.env.MASON_SKILL_LIBRARY)
+	: undefined;
+const { agent, settings } = await Mason.createAgent({ ...config, sharedSkills: library?.access("read") });
 
 const tui = new TuiMainScreen(new ProcessTerminal());
 const transcript = new Container();
@@ -79,7 +82,10 @@ tui.addInputListener((data) => {
 	}
 	if (!matchesKey(data, "ctrl+c")) return undefined;
 	tui.stop();
-	void agent.close().then(() => process.exit(0));
+	void agent
+		.close()
+		.then(() => library?.close())
+		.then(() => process.exit(0));
 	return { consume: true };
 });
 
