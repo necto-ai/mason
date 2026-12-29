@@ -33,6 +33,7 @@ import {
 import { extensionFiles } from "./src/config/settings.ts";
 import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device/device.ts";
 import { type MasonExtension, sourceName, startEvents } from "./src/proactive/events.ts";
+import { inbox } from "./src/proactive/inbox.ts";
 import { createRoutines } from "./src/proactive/routines.ts";
 import { compactionFlush } from "./src/prompt/flush.ts";
 import { deviceMemory } from "./src/prompt/memory.ts";
@@ -88,6 +89,7 @@ export interface AgentOptions {
 	readonly mcp?: Readonly<Record<string, McpTools>>;
 	/** Allow the agent to schedule scripts on its execution device. Off by default. */
 	readonly routines?: boolean;
+	readonly inbox?: boolean;
 	/** Optional access to a host-owned library. The caller opens and closes it. */
 	readonly sharedSkills?: SkillAccess;
 }
@@ -121,7 +123,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const settings = modelSettings(options.model);
 	const paths = homePaths(options.home ?? defaultHome(options.name));
 	const device = options.ssh === undefined ? localDevice(paths.workspaceDir) : sshDevice(options.ssh);
-	const memory = deviceMemory(device.env, options.ssh ? "agent" : "..", sharedSkills);
+	const memory = deviceMemory(device.env, options.ssh ? "agent" : "..", sharedSkills, options.inbox === true);
 	await ensureHome(paths, options.soul ?? DEFAULT_SOUL, options.ssh === undefined);
 	await ensureCatalog(paths);
 
@@ -129,6 +131,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const { models, ref } = live ?? fauxModels(typeof options.faux === "object" ? options.faux : undefined);
 	const routineExtension = options.routines === true ? createRoutines(() => root, memory) : undefined;
 	const sources = [
+		...(options.inbox === true ? [inbox(device.env, memory)] : []),
 		...(options.extensions?.flatMap((extension) => extension.services ?? []) ?? []),
 		...(routineExtension?.services ?? []),
 	];

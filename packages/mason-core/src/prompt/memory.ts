@@ -1,10 +1,12 @@
+import { readFileSync } from "node:fs";
 import { type Context, withAbortSignal } from "@earendil-works/chord/context";
 import { parseFrontmatter, type SkillFrontmatter } from "@earendil-works/pi-coding-agent";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type ServiceEvent, validateEvent } from "../proactive/events.ts";
 import { MAX_FILE_BYTES, MAX_HEADER_BYTES, MAX_LIST, skillDescription, validSkillName } from "../skills/format.ts";
 import type { SkillAccess, SkillHeader } from "../skills/library.ts";
-import { MEMORY_DEVICE_SCRIPT } from "./memory-device.ts";
+
+const MEMORY_DEVICE_SCRIPT = readFileSync(new URL("./memory-device.py", import.meta.url), "utf8");
 
 const PROFILE_MAX_CHARS = 4_800;
 export const ISSUES_MAX_CHARS = 4_000;
@@ -34,7 +36,12 @@ const boundedIssues = (issues: string) =>
 		.replace(/&[a-z]*$/, "")
 		.toWellFormed();
 
-type Index = { profile?: string; issues?: string; skills?: [name: string, header: string, modified: number][] };
+type Index = {
+	automation?: boolean;
+	profile?: string;
+	issues?: string;
+	skills?: [name: string, header: string, modified: number][];
+};
 const interleave = <T>(a: readonly T[], b: readonly T[]) => {
 	const mixed: T[] = [];
 	for (let i = 0; i < Math.max(a.length, b.length); i++) {
@@ -43,7 +50,7 @@ const interleave = <T>(a: readonly T[], b: readonly T[]) => {
 	}
 	return mixed;
 };
-export function render({ profile, issues, skills }: Index, root: string, shared?: readonly SkillHeader[]) {
+export function render({ automation, profile, issues, skills }: Index, root: string, shared?: readonly SkillHeader[]) {
 	const data = profile ? boundedProfile(profile) : "";
 	const openIssues = issues ? boundedIssues(issues) : "";
 	const blocks = [
@@ -51,6 +58,10 @@ export function render({ profile, issues, skills }: Index, root: string, shared?
 Use bash in ${root}/ to update profile.md for durable preferences, issues.md for unresolved complaints, commitments and lessons, skills/ for procedures and log/ for events. Read before editing; never store secrets.
 Read the relevant dated log on demand: ${root}/log/<YYYY-MM-DD>.md and raw flush excerpts under ${root}/log/raw/ (today: ${today()}). A ${shared ? "service" : "routine"} event with kind "dream" asks for memory upkeep: follow skills/dream/SKILL.md when installed and finish quietly.`,
 	];
+	if (automation)
+		blocks.push(
+			`automation — Run persistent tasks with scripts, systemd services and timers. To wake yourself, publish a message in ${root}/inbox/. See ${root}/skills/.mason/automation/SKILL.md.`,
+		);
 	if (data) blocks.push(`<profile>\n${data}\n</profile>`);
 	if (openIssues) blocks.push(`<issues>\n${openIssues}\n</issues>`);
 	const privateSkills = (skills ?? [])
@@ -118,7 +129,7 @@ export class RoutineFailure extends Error {
 	}
 }
 
-export function deviceMemory(env: ExecutionEnv, root: ".." | "agent", shared?: SkillAccess) {
+export function deviceMemory(env: ExecutionEnv, root: ".." | "agent", shared?: SkillAccess, inbox = false) {
 	async function run(mode: string, context: Context, ...args: string[]) {
 		// A daemon handshake can outlast Pi's command timeout. Race the whole operation, not just remote execution.
 		const routine = mode === "routine";
@@ -185,6 +196,7 @@ export function deviceMemory(env: ExecutionEnv, root: ".." | "agent", shared?: S
 		}
 	}
 	return {
+		run,
 		root,
 		async checkRoutine(name: string, context: Context) {
 			if ((await run("check-routine", context, name)).trim() === ROUTINE_MISSING)
@@ -226,6 +238,7 @@ export function deviceMemory(env: ExecutionEnv, root: ".." | "agent", shared?: S
 						String(MAX_LIST),
 						String(MAX_HEADER_BYTES),
 						String(MAX_FILE_BYTES),
+						inbox ? "1" : "0",
 					),
 				);
 			} catch (error) {

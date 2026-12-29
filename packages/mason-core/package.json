@@ -26,7 +26,7 @@
 		}
 	},
 	"scripts": {
-		"build": "tsc -p tsconfig.build.json",
+		"build": "tsc -p tsconfig.build.json && cp -r src/prompt/memory-device.py src/prompt/automation dist/src/prompt/",
 		"prepack": "npm run build && cp ../../LICENSE dist/",
 		"tui": "node --experimental-strip-types ../../examples/tui/main.mts",
 		"check": "node --experimental-strip-types ../../scripts/check.mts",

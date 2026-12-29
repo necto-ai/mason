@@ -12,7 +12,11 @@ const config = await Mason.loadHomeConfig(home, { extensions: process.argv.inclu
 const library = process.env.MASON_SKILL_LIBRARY
 	? await Mason.openSkillLibrary(process.env.MASON_SKILL_LIBRARY)
 	: undefined;
-const { agent, settings } = await Mason.createAgent({ ...config, sharedSkills: library?.access("read") });
+const { agent, settings } = await Mason.createAgent({
+	...config,
+	inbox: process.argv.includes("--inbox"),
+	sharedSkills: library?.access("read"),
+});
 
 const tui = new TuiMainScreen(new ProcessTerminal());
 const transcript = new Container();
