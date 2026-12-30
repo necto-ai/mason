@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { link, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { type ConversationId, defineDoc, defineEntry, type EntryId } from "@earendil-works/pi-durable";
 import { type Agent, createAgent, type MasonExtension } from "../index.ts";
+import { chatFixture, reply, systemPrompt } from "./chat-fixture.ts";
 
 const event = (id: string) => ({ id, kind: "calendar", summary: `Summary of ${id}` });
 const source = (...ids: string[]): MasonExtension => ({
@@ -149,6 +151,68 @@ test("a failed source is logged without dropping durable receipts from other sou
 	try {
 		await settled(agent, 1, 1);
 		assert.deepEqual(await inputs(agent), ["kept"]);
+	} finally {
+		await agent.close();
+	}
+});
+
+test("device inbox recovers backlog, retries failed receipts and deduplicates replay", async (t) => {
+	const dir = await home(t);
+	const box = join(dir, "agent/inbox");
+	await mkdir(box, { recursive: true });
+	const file = (id: string) => join(box, id);
+	await writeFile(file(".tmp"), "live");
+	await writeFile(file("bad"), Buffer.from([255]));
+	await writeFile(file("large"), "é".repeat(513));
+	await writeFile(file("empty"), " ");
+	await writeFile(file("bom"), "\uFEFF ");
+	await symlink(file(".tmp"), file("sym"));
+	await writeFile(file(".shared"), "linked");
+	await link(file(".shared"), file("hard"));
+	execFileSync("mkfifo", [file("fifo")]);
+	await writeFile(file("first"), "backlog");
+	const prompts: string[] = [];
+	await chatFixture(t, dir, (body, res) => {
+		prompts.push(systemPrompt(body));
+		reply(res, "Received");
+	});
+	const options = { home: dir, inbox: true };
+	let { agent } = await createAgent(options);
+	try {
+		await settled(agent, 1, 1);
+		assert.match(prompts[0]!, /\.\.\/skills\/\.mason\/automation\/SKILL.md/);
+		assert.doesNotMatch(prompts[0]!, /mktemp/);
+		let failed = false;
+		t.mock.method(
+			agent.eventJournal as import("@earendil-works/pi-durable").Conversation,
+			"submit",
+			async () => {
+				failed = true;
+				throw new Error("offline");
+			},
+			{ times: 1 },
+		);
+		await rename(file(".tmp"), file("live"));
+		await until(async () => failed, "did not attempt write");
+		assert.equal(await readFile(file("live"), "utf8"), "live");
+		await settled(agent, 2, 2);
+		await until(async () => !(await readdir(box)).includes("live"), "no ack");
+		assert.deepEqual(await inputs(agent), ["first", "live"]);
+	} finally {
+		await agent.close();
+	}
+	await writeFile(file("first"), "backlog");
+	({ agent } = await createAgent(options));
+	try {
+		await until(async () => !(await readdir(box)).includes("first"), "no replay ack");
+		assert.equal((await receiptEntries(agent)).length, 2);
+	} finally {
+		await agent.close();
+	}
+	({ agent } = await createAgent({ home: dir }));
+	try {
+		await (await agent.submit("check", "followUp")).wait(context);
+		assert.doesNotMatch(prompts.at(-1)!, /\.mason\/automation/);
 	} finally {
 		await agent.close();
 	}

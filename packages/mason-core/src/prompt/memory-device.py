@@ -1,6 +1,4 @@
-// One round trip over Pi. Pin each directory and reject symlinks, special files, and hard links.
-// This constrains Mason's own I/O, not the agent's general-purpose workspace tools.
-export const MEMORY_DEVICE_SCRIPT = String.raw`
+# Pin each directory and reject symlinks, special files and hard links.
 import base64, errno, itertools, json, os, re, secrets, stat, sys
 mode, path, *args = sys.argv[1:]
 ROUTINE_SCRIPT_MAX_BYTES = 32768
@@ -56,11 +54,46 @@ def read(parent, name, limit, cap=None, skip=False):
         return text, info.st_mtime_ns
     finally: os.close(fd)
 
+if mode == 'install' and path == 'agent':
+    try: os.mkdir(path, 0o700)
+    except FileExistsError: pass
 try:
     root = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
 except FileNotFoundError:
     if mode in ('prompt', 'issues'): print('null'); sys.exit(0)
     raise
+if mode == 'install':
+    directory(root, 'inbox', True)
+    skills = directory(root, 'skills', True)
+    managed = directory(directory(skills, '.mason', True), 'automation', True)
+    write_atomic(managed, 'SKILL.md', args[0])
+    sys.exit(0)
+if mode in ('scan', 'ack'):
+    box = directory(root, 'inbox')
+    def identity(info):
+        return f'{info.st_dev}:{info.st_ino}:{info.st_ctime_ns}:{info.st_size}'
+    if mode == 'ack':
+        name, token = args
+        try:
+            if identity(os.stat(name, dir_fd=box, follow_symlinks=False)) == token:
+                os.unlink(name, dir_fd=box)
+        except FileNotFoundError: pass
+        sys.exit(0)
+    batch = []
+    with os.scandir(box) as entries:
+        for entry in entries:
+            if not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}', entry.name): continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 1024: continue
+                item = read(box, entry.name, 1025, 1024)
+                if not item or not item[0].replace(chr(0xfeff), '').strip() or '\x00' in item[0]: continue
+                if identity(os.stat(entry.name, dir_fd=box, follow_symlinks=False)) != identity(info): continue
+                batch.append((entry.name, item[0], identity(info)))
+                if len(batch) == 16: break
+            except (FileNotFoundError, PermissionError, ValueError): continue
+    print(json.dumps(batch))
+    sys.exit(0)
 if mode == 'probe': sys.exit(0)
 if mode == 'routine':
     name = args[0]
@@ -119,6 +152,7 @@ elif mode == 'flush-notes':
         if text: text += '\n'
         write_atomic(log, date + '.md', text + section)
 else:
+    enabled = args.pop()
     profile_limit, issues_limit, discovery_max, header_max, skill_max = map(int, args)
     profile = read(root, 'profile.md', profile_limit, skip=True)
     issues = read(root, 'issues.md', issues_limit, skip=True)
@@ -142,5 +176,11 @@ else:
                 raw = item[0].replace('\r\n', '\n').replace('\r', '\n')
                 header = re.match(r'^---\n.*?\n---[ \t]*(?:\n|\Z)', raw, re.S)
                 if header: found.append([name, header.group(0), item[1]])
-    print(json.dumps(dict(profile=profile[0] if profile else None, issues=issues[0] if issues else None, skills=found)))
-`;
+    automation = False
+    if enabled == '1' and skills is not None:
+        try:
+            directory(root, 'inbox')
+            managed = directory(directory(skills, '.mason'), 'automation')
+            automation = bool(read(managed, 'SKILL.md', 16384, 16384))
+        except (OSError, ValueError): pass
+    print(json.dumps(dict(automation=automation, profile=profile[0] if profile else None, issues=issues[0] if issues else None, skills=found)))

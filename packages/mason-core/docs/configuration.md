@@ -286,6 +286,35 @@ MASON_HOME=/tmp/.../host npm run tui --prefix packages/mason-core
 This is a transport and workspace proof on one machine. It makes no claim of host isolation, and the endpoint stays
 optional: an agent opened without `ssh` still runs on the local device.
 
+## Device inbox
+
+Enable with `createAgent({ inbox: true })` or run the TUI with `npm run tui -- --inbox`.
+This reserves the service source `inbox` and installs the on-demand automation skill in
+`agent/skills/.mason/automation/SKILL.md` on the device. Mason manages that file.
+Disabling the option stops consumption and hides the pointer. Existing files stay in place.
+
+From the device workspace use `box=../inbox` locally or `box=agent/inbox` over SSH.
+After Mason creates the directory, a plain Bash script can publish a message.
+
+```bash
+set -eu
+tmp=$(mktemp "$box/.pending.XXXXXXXXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+printf '%s' 'Backup complete' > "$tmp"
+mv -- "$tmp" "$box/msg-${tmp##*.}"
+```
+
+Use a new immutable regular file per message. The filename is the receipt ID (1–128 ASCII
+letters, digits, dots, underscores or hyphens starting with a letter or digit). Reusing an ID
+can silently suppress a new message. Write nonblank UTF-8 without NUL, at most 1,024 bytes.
+Hidden files, links, special files and invalid messages stay untouched. Inspect them manually.
+The journal records the text as untrusted data of kind `message`. Keep secrets out.
+Removal acknowledges durable receipt. Delivery and a possible reply follow independently.
+
+Mason watches while open and rescans on startup and reconnect. Device scripts may continue
+without SSH. Scheduling requires an active machine and scheduler. An sshd-only container
+may lack a systemd user manager. Existing routine tools work independently.
+
 ## Compaction, flush and dream routines
 
 Compaction belongs to pi-durable: threshold, overflow and manual compaction use its normal policy, and
@@ -340,6 +369,7 @@ The [offline dream example](../../../examples/dream/main.mts) installs
 | `model` | Code or home JSON | Pick the provider, model, and thinking level. In JSON these are top-level fields. |
 | `mcp` | Code | Supply connected external MCP clients, keyed by server name. |
 | `sharedSkills` | Code | Bind [read or proposal access](#sharing-reviewed-skills-across-homes) to one host-owned library. Omit for private memory only. |
+| `inbox` | Code | Enable the [device inbox](#device-inbox) and automation skill. Off by default. |
 | `routines` | Code | Opt in to [device watchers](extensions-and-tools.md#device-routines). Off by default. |
 | `soul` | Code | Seed the identity when the home has no soul file. Edit the existing soul file to change it. |
 | `instructions` | Code or home JSON | Optional deployment-specific guidance placed in the fixed deployment-instructions block. |

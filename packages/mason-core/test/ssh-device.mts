@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
-import { createServer, type Socket } from "node:net";
+import { connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
@@ -241,4 +241,50 @@ try {
 } finally {
 	releaseProbe();
 }
-console.log("Mason SSH: workspace and environment stayed on their sides; pins and real tool errors were checked");
+
+const proxy = createServer((client) => {
+	const remote = connect(Number(port), "127.0.0.1");
+	sockets.add(client);
+	client.on("close", () => {
+		remote.destroy();
+		sockets.delete(client);
+	});
+	remote.on("close", () => client.destroy());
+	client.pipe(remote).pipe(client);
+});
+proxy.listen(0, "127.0.0.1");
+await once(proxy, "listening");
+const addr = proxy.address();
+assert.ok(addr && typeof addr !== "string");
+const box = join(deviceAgent, "inbox");
+await mkdir(box, { recursive: true });
+await writeFile(join(box, "startup"), "first");
+const inboxAgent = await createAgent({
+	home: join(fixture, "host-inbox"),
+	ssh: { ...ssh, port: addr.port },
+	inbox: true,
+	faux: ["Received", "Reconnected", "Live"],
+});
+try {
+	for (const [id, response] of [
+		["startup", "Received"],
+		["offline", "Reconnected"],
+		["live", "Live"],
+	] as const) {
+		if (id === "offline") {
+			assert.ok(sockets.size);
+			for (const socket of sockets) socket.destroy();
+		}
+		if (id !== "startup") {
+			await writeFile(join(box, ".tmp"), id);
+			await rename(join(box, ".tmp"), join(box, id));
+		}
+		const signal = AbortSignal.timeout(15000);
+		while ((await readdir(box)).includes(id) || !JSON.stringify(await inboxAgent.agent.entries()).includes(response))
+			await delay(50, undefined, { signal });
+	}
+} finally {
+	await inboxAgent.agent.close();
+	proxy.close();
+}
+console.log("Mason SSH: verified workspace, pins, tool errors and inbox recovery across disconnect");
