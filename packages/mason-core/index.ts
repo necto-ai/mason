@@ -269,8 +269,8 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	return { agent, settings };
 }
 
-export { desktop as formatDesktopSnapshot } from "./src/computer/snapshot.ts";
 export { type ComputerOptions, createComputerSession } from "./src/computer/session.ts";
+export { desktop as formatDesktopSnapshot } from "./src/computer/snapshot.ts";
 
 // One fresh, in-memory conversation. A helper never resumes an earlier authorization.
 export async function createHelper(

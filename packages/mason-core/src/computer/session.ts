@@ -13,7 +13,7 @@ export interface ComputerOptions {
 }
 
 const description =
-	"Control a dedicated Linux desktop. actions is an array of 0-4 strings. [] observes. Use click REF, type REF TEXT, focus TITLE (e.g. focus Browser), key KEY or find TEXT. Refs like #4 expire after each call. Batch typing followed by one click only. Use separate calls for clicks. Inspect new state before further actions. Each call returns focused UI and window titles.";
+	"Control a dedicated Linux desktop. actions is an array of 0-4 strings. [] observes. Use click REF, type REF TEXT, focus TITLE (e.g. focus Browser), key KEY or find TEXT. Refs like #4 expire after each call. Type replaces the whole field. TEXT is literal, without enclosing quotes. Batch only field edits. Verify displayed values before clicking in a separate call. Inspect new state before further actions. Each call returns focused UI and window titles.";
 type Bounds = { x: number; y: number; width: number; height: number };
 type Window = { bounds?: Bounds; id?: string; title: string; app_name: string; is_focused: boolean };
 
@@ -23,6 +23,7 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 	let serial = 0;
 	let busy = false;
 	let focused: string | undefined;
+	let previous = "";
 	let frame: Bounds | undefined;
 	async function capture(signal?: AbortSignal) {
 		if (busy || !focused) throw Error("Observe a focused window first");
@@ -63,6 +64,8 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 
 	async function actions(batch: readonly string[], signal?: AbortSignal) {
 		if (busy) return "Wait for the previous call";
+		const lastFrame = frame;
+		frame = undefined;
 		if (!Array.isArray(batch) || batch.length > 4 || batch.some((a) => typeof a !== "string" || a.length > 1000))
 			return "Expected up to four short actions";
 
@@ -73,8 +76,7 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 			if (!(web ? result.success : result.ok)) throw Error("UI action failed");
 			return result.data;
 		}
-		const lastFrame = frame;
-		frame = undefined;
+
 		const filter = batch.length === 1 && batch[0].startsWith("find ") ? batch[0].slice(5) : "";
 		async function observe() {
 			targets.clear();
@@ -89,7 +91,15 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 				cdp && active?.app_name === "chromium"
 					? browser(await cli(true, "snapshot"), register, filter)
 					: desktop((await cli(false, "snapshot", "--max-depth", "30")).tree, register, filter);
-			return `${titles}\n${view}`;
+			const visible = new Set(view.match(/#\d+\b/g) ?? []);
+			for (const id of targets.keys()) if (!visible.has(id)) targets.delete(id);
+			const screen = `${titles}\n${view}`;
+			const stable = screen.replace(/#\d+\b/g, "#");
+			const repeated = stable === previous;
+			previous = stable;
+			if (!targets.size && windows.length > 1 && !filter)
+				return `${screen}\nRead the visible text above. Use focus TITLE to switch windows.`;
+			return repeated ? `Unchanged. Check the visible values before repeating an action.\n${screen}` : screen;
 		}
 		async function checkFocus() {
 			const windows: Window[] = await cli(false, "list-windows");
@@ -125,7 +135,7 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 			const { web, id, role } = target;
 			if (focused) await checkFocus();
 			if (op === "type" && words.length && !words[0].startsWith("-"))
-				return cli(web, web ? "fill" : "type", id, words.join(" "));
+				return cli(web, web ? "fill" : "set-value", id, words.join(" "));
 			// AT-SPI's default cell action can activate the old selection in GTK.
 			if (op === "click" && !words.length)
 				return cli(web, ...(!web && role === "cell" ? ["--headed"] : []), "click", id);
@@ -137,8 +147,10 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 			if (filter) return await observe();
 			for (const [i, line] of batch.entries()) {
 				try {
-					if (i < batch.length - 1 && !line.startsWith("type "))
-						throw Error("Only typing may precede another action");
+					if (batch.length > 1 && !line.startsWith("type ")) {
+						failure = `Action ${i + 1} and following actions held. Inspect the fields, then issue one action.\n`;
+						break;
+					}
 					await act(line);
 				} catch {
 					failure = `Stopped at action ${i + 1}. Recheck state and references. Do not retry unverified writes.\n`;

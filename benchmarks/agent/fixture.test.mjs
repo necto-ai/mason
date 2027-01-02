@@ -40,7 +40,15 @@ for (const arm of ["bash", "desktop", "hybrid"]) {
 					assert.ok(view.includes(code), view);
 					view = await act(bash ? "focus-window Merchant" : "focus Merchant");
 					await click("Support chat");
-					view = await act(`type ${ref("Message")} ${order} ${code}`, `click ${ref("Send")}`);
+					if (!bash) {
+						view = await act(`type ${ref("Message")} Wrong draft`, `click ${ref("Send")}`);
+						assert.match(view, /held/);
+						assert.doesNotMatch(view, /message sent/);
+					}
+					view = await act(`type ${ref("Message")} ${order} ${code}`);
+					assert.doesNotMatch(view, /Wrong draft/);
+					assert.ok(view.includes(`${order} ${code}`));
+					await click("Send");
 					assert.match(view, /message sent/);
 					report = `SENT ${ticket} ${code}`;
 				} else {
@@ -78,7 +86,8 @@ test("opt-in visual fallback captures one window and uses its local pixel coordi
 	const { BACKGROUND_CONTEXT: ctx } = await import("@earendil-works/chord/context");
 	const { createComputerSession, createHelper, ToolResultEntry } = await import("../../packages/mason-core/index.ts");
 	await guest({ name: "lost", seed: 3, arm: "hybrid" }, async (_, run) => {
-		const tree = JSON.parse(await run("agent-desktop", "snapshot", "--include-bounds", "--max-depth", "30")).data.tree;
+		const tree = JSON.parse(await run("agent-desktop", "snapshot", "--include-bounds", "--max-depth", "30")).data
+			.tree;
 		function find(node) {
 			if (node.name === "Inbox") return node.bounds;
 			return node.children?.map(find).find(Boolean);
