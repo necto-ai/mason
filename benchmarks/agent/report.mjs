@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { browsing } from "./browser.mjs";
 import { cases as web } from "./desktop.mjs";
 import { services } from "./services.mjs";
 import { toolperf } from "./toolperf.mjs";
@@ -51,6 +52,7 @@ export function report(allRows) {
 		if (ids.has(key)) throw Error(`Duplicate trial ${key}`);
 		ids.add(key);
 	}
+	const browser = rows[0]?.suite === "browser";
 	const api = rows.every((r) => r.arm === "api");
 	const shell = api || rows.every((r) => r.arm === "shell");
 	const split = Object.groupBy(rows, arm);
@@ -77,7 +79,7 @@ export function report(allRows) {
 		];
 	};
 	const sets = [["All", rows]];
-	if (!shell) sets.push(["Cold", rows.filter((r) => !r.warm)], ["Warm", rows.filter((r) => r.warm)]);
+	if (!shell && !browser) sets.push(["Cold", rows.filter((r) => !r.warm)], ["Warm", rows.filter((r) => r.warm)]);
 	const summaries = sets.flatMap(([group, subset]) =>
 		arms.map((a) =>
 			summarize(
@@ -86,7 +88,15 @@ export function report(allRows) {
 			),
 		),
 	);
-	const cases = rows[0]?.suite === "toolperf" ? toolperf : api ? services : shell ? work : web;
+	const cases = browser
+		? browsing
+		: ["logs", "toolperf"].includes(rows[0]?.suite)
+			? toolperf
+			: api
+				? services
+				: shell
+					? work
+					: web;
 	const results = cases
 		.filter((n) => rows.some((r) => r.name === n))
 		.map((n) => [
@@ -135,7 +145,7 @@ export function report(allRows) {
 			],
 			summaries,
 		),
-		...(!shell
+		...(!shell && !browser
 			? [
 					table(
 						["Outcome", ...arms],

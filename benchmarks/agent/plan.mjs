@@ -1,3 +1,4 @@
+import { browsing } from "./browser.mjs";
 import { cases } from "./desktop.mjs";
 import { services } from "./services.mjs";
 import { toolperf } from "./toolperf.mjs";
@@ -18,25 +19,27 @@ export function plan(suite, randomSeed = 312) {
 		}
 		return rows;
 	}
-	const upstream = suite === "toolperf";
 	const api = suite === "services";
-	const full = suite === "desktop" || suite === "confirmation",
-		alternate = suite === "layouts",
-		shell = upstream || suite === "work";
-	if (!(full || alternate || api || shell || suite === "smoke"))
-		throw Error("Choose smoke, desktop, confirmation, layouts, services, work or toolperf");
+	const full = suite === "desktop" || suite === "confirmation";
+	const alternate = suite === "layouts";
+	const shell = ["work", "toolperf", "logs"].includes(suite);
+	const names = new Map([
+		["smoke", ["lost", "picker"]],
+		["desktop", cases],
+		["confirmation", cases],
+		["layouts", cases],
+		["services", services],
+		["work", work],
+		["toolperf", toolperf],
+		["browser", browsing],
+		["logs", ["err_big_file_read"]],
+	]).get(suite);
+	if (!names) throw Error("Unknown benchmark suite");
+	const repeats = ["toolperf", "browser"].includes(suite) ? [1, 2, 3] : api || shell || full ? seeds : [2];
 	const rows = [];
-	for (const name of api
-		? services
-		: upstream
-			? toolperf
-			: shell
-				? work
-				: full || alternate
-					? cases
-					: ["lost", "picker"]) {
+	for (const name of names) {
 		const warmSeeds = shuffle([...seeds]).slice(0, 2);
-		for (const seed of upstream ? [1, 2, 3] : api || shell || full ? seeds : [2]) {
+		for (const seed of repeats) {
 			for (const warm of alternate ? [false, true] : [full && warmSeeds.includes(seed)]) {
 				for (const engine of engines) {
 					// The three-way ablation is on Mason. Compare the same hybrid tool directly against Hermes.

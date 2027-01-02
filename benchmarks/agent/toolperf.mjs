@@ -16,7 +16,7 @@ export const toolperf = [
 
 // Use the upstream fixture builder, unmodified prompts, and SUCCESS functions from the pinned checkout.
 // Only the disposable container sees the task files. Keep the scorer outside its filesystem.
-export async function upstreamTask(name, run, shell) {
+export async function upstreamTask(name, run, shell, filter = false) {
 	const path = `${process.env.HERMES_SOURCE}/evals/toolperf_abeval/ab_eval.py`;
 	const source = await readFile(path, "utf8");
 	const prompt = await run(
@@ -41,24 +41,34 @@ else:
  print('Patched')`;
 	const read = `import sys,itertools
 at,size=int(sys.argv[2])-1,min(500,int(sys.argv[3]))
-with open(sys.argv[1]) as f: print(''.join(itertools.islice(f,at,at+size))[:24000])`;
+with open(sys.argv[1]) as f:
+ lines = (line for line in f if sys.argv[4] in line)
+ print(''.join(itertools.islice(lines,at,at+size))[:24000])`;
 	return {
 		prompt,
 		instructions:
 			"Use the supplied tools in the isolated /work workspace. Verify changes and give the requested answer briefly.",
 		tools: [
 			...shell.tools,
-			tool("read_file", "Read lines starting at a 1-based offset. Up to 500 lines and 24000 characters per call.", {
-				path: string,
-				offset: integer,
-				limit: integer,
-			}),
+			filter
+				? tool(
+						"read_file",
+						"Read a file. For large files set contains to a literal substring to return only matching lines, or empty for all lines. 1-based offset in results. Up to 500 lines and 24000 characters.",
+						{ path: string, contains: string, offset: integer, limit: integer },
+					)
+				: tool("read_file", "Read lines starting at a 1-based offset. Up to 500 lines and 24000 characters per call.", {
+						path: string,
+						offset: integer,
+						limit: integer,
+					}),
 			tool("patch", "Replace one exact, unique block of file text.", { path: string, before: string, after: string }),
 		],
 		async call(op, a) {
 			if (op === "shell") return shell.call(op, a);
 			const args =
-				op === "read_file" ? [read, a.path, String(a.offset), String(a.limit)] : [patch, a.path, a.before, a.after];
+				op === "read_file"
+					? [read, a.path, String(a.offset), String(a.limit), filter ? a.contains : ""]
+					: [patch, a.path, a.before, a.after];
 			return run("python3", "-I", "-c", ...args);
 		},
 		async verify(final) {

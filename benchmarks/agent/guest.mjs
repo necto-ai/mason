@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { site } from "./browser.mjs";
 import { cases, desktopTask, fixture, string, tool } from "./desktop.mjs";
 import { merchant } from "./merchant.mjs";
 import { toolperf, upstreamTask } from "./toolperf.mjs";
@@ -11,7 +12,7 @@ import { task } from "./work.mjs";
 const exec = promisify(execFile);
 const podman = async (...args) => (await exec("podman", args, { timeout: 15000, maxBuffer: 1024 * 1024 })).stdout;
 
-export async function guest({ name, seed, arm, alternate }, use) {
+export async function guest({ suite, name, seed, arm, alternate }, use) {
 	const id = `mason-${randomUUID()}`;
 	let bridge;
 	let pending = false;
@@ -25,19 +26,22 @@ export async function guest({ name, seed, arm, alternate }, use) {
 			if (e.stdout?.startsWith("{")) return e.stdout;
 			throw Error("Guest command failed");
 		});
-	const desktop = cases.includes(name);
+	const web = suite === "browser" ? await site(name) : null;
+	const desktop = cases.includes(name) || !!web;
 	const spec = fixture(name, seed, alternate);
-	const host = desktop ? await merchant(spec) : null;
-	const flags = desktop
-		? [
-				"-v",
-				`${host.dir}:/merchant:ro`,
-				"-v",
-				`${import.meta.dirname}/guest:/fixture:ro`,
-				"-e",
-				`FIXTURE=${JSON.stringify(spec)}`,
-			]
-		: [];
+	const host = desktop && !web ? await merchant(spec) : null;
+	const flags = web
+		? ["-v", `${import.meta.dirname}/guest:/fixture:ro`, ...web.flags]
+		: desktop
+			? [
+					"-v",
+					`${host.dir}:/merchant:ro`,
+					"-v",
+					`${import.meta.dirname}/guest:/fixture:ro`,
+					"-e",
+					`FIXTURE=${JSON.stringify(spec)}`,
+				]
+			: [];
 	try {
 		await podman(
 			"run",
@@ -77,12 +81,18 @@ export async function guest({ name, seed, arm, alternate }, use) {
 					}
 				};
 			}
-			const state = await host.start(run);
+			const state = await host?.start(run);
 			for (let i = 0; i < 160; i++) {
-				if (await run("xdotool", "search", "--name", "^Merchant$").catch(() => "")) {
+				if (await run("xdotool", "search", "--name", web ? ".+" : "^Merchant$").catch(() => "")) {
 					const windows = JSON.parse(await run("agent-desktop", "list-windows").catch(() => "{}"));
-					if (windows.data?.some((w) => w.is_focused && w.title === "Merchant")) {
-						const task = await desktopTask(spec, arm, run, state);
+					if (
+						windows.data?.some(
+							(w) =>
+								w.is_focused &&
+								(web ? w.app_name === "chromium" && w.title && !w.title.startsWith("127.") : w.title === "Merchant"),
+						)
+					) {
+						const task = web ? web.task(run) : await desktopTask(spec, arm, run, state);
 						const call = async (name, args, signal) => {
 							signal?.throwIfAborted();
 							signal?.addEventListener("abort", cancel, { once: true });
@@ -117,7 +127,7 @@ export async function guest({ name, seed, arm, alternate }, use) {
 					args.command,
 				),
 		};
-		if (toolperf.includes(name)) return await use(await upstreamTask(name, run, shell), run);
+		if (toolperf.includes(name)) return await use(await upstreamTask(name, run, shell, suite === "logs"), run);
 		const t = task(name, seed);
 		const populate = (files) =>
 			run(
