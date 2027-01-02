@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { cases as web } from "./desktop.mjs";
 import { services } from "./services.mjs";
+import { toolperf } from "./toolperf.mjs";
 import { cases as work } from "./work.mjs";
 
 const median = (values) => {
@@ -85,7 +86,7 @@ export function report(allRows) {
 			),
 		),
 	);
-	const cases = api ? services : shell ? work : web;
+	const cases = rows[0]?.suite === "toolperf" ? toolperf : api ? services : shell ? work : web;
 	const results = cases
 		.filter((n) => rows.some((r) => r.name === n))
 		.map((n) => [

@@ -14,7 +14,7 @@ export function redact(text: string) {
 	return text
 		.split("\n")
 		.map((line) =>
-			/password|passcode|secret|one[- ]time code|\botp\b|card number|\bcvv\b|authorization:|bearer |api[_ -]?key/i.test(
+			/password|passcode|secret|one[- ]time code|recovery code|\b(pin|otp|cvv|token)\b|card number|authorization:|bearer |api[_ -]?key/i.test(
 				line,
 			)
 				? "[sensitive field omitted]"
@@ -25,7 +25,16 @@ export function redact(text: string) {
 
 export type Register = (target: Target) => string;
 
+function hidden({ role, states = [] }: Node) {
+	return (
+		states.includes("hidden") ||
+		states.includes("offscreen") ||
+		/password|protected/i.test([role, ...states].join(" "))
+	);
+}
+
 function findPage(root: Node): Node | undefined {
+	if (hidden(root)) return;
 	if (root.role === "webarea") return root;
 	for (const child of root.children ?? []) {
 		const page = findPage(child);
@@ -38,13 +47,15 @@ export function desktop(root: Node, register: Register, filter = "") {
 	const lines: string[] = [];
 	function visit(node: Node) {
 		const { role, name, ref_id: id, states = [] } = node;
-		if (states.includes("hidden")) return;
-		if (!states.includes("offscreen") && (name || id) && role !== "group") {
-			const ref = id ? register({ id, role, web: false }) : "";
-			const value = /password|protected/i.test([role, ...states].join(" ")) ? "" : node.value;
-			lines.push(
-				[ref, role === "unknown" ? "text" : role, name, value, ...states].filter(Boolean).join(" ").slice(0, 400),
-			);
+		if (hidden(node)) return;
+		if ((name || id) && role !== "group") {
+			const line = [role === "unknown" ? "text" : role, name, node.value, ...states]
+				.filter(Boolean)
+				.join(" ")
+				.replace(/[\r\n]/g, " ");
+			const safe = redact(line);
+			const ref = id && safe === line ? `${register({ id, role, web: false })} ` : "";
+			lines.push((ref + safe).slice(0, 400));
 		}
 		for (const child of node.children ?? []) visit(child);
 	}
@@ -74,7 +85,9 @@ export function browser(
 	for (const [id, info] of Object.entries(data.refs ?? {}))
 		ids.set(id, register({ id: `@${id}`, role: info.role, web: true }));
 	return limit(
-		data.snapshot.replace(/\[ref=(e\d+)\]/g, (_, id) => ids.get(id) ?? "").replace(/, ref=e\d+\]/g, "]"),
+		data.snapshot
+			.replace(/\[ref=(e\d+)\]/g, (_, id) => ids.get(id) ?? "")
+			.replace(/, ref=(e\d+)\]/g, (_, id) => `] ${ids.get(id) ?? ""}`),
 		filter,
 	);
 }

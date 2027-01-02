@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { cases, desktopTask, fixture, string, tool } from "./desktop.mjs";
 import { merchant } from "./merchant.mjs";
+import { toolperf, upstreamTask } from "./toolperf.mjs";
 import { task } from "./work.mjs";
 
 const exec = promisify(execFile);
@@ -13,6 +14,12 @@ const podman = async (...args) => (await exec("podman", args, { timeout: 15000, 
 export async function guest({ name, seed, arm, alternate }, use) {
 	const id = `mason-${randomUUID()}`;
 	let bridge;
+	let pending = false;
+	let stopping;
+	const cancel = () => {
+		bridge?.stdin.destroy();
+		stopping ??= podman("kill", id).catch(() => {});
+	};
 	let run = (...argv) =>
 		podman("exec", id, ...argv).catch((e) => {
 			if (e.stdout?.startsWith("{")) return e.stdout;
@@ -55,25 +62,62 @@ export async function guest({ name, seed, arm, alternate }, use) {
 					stdio: ["pipe", "pipe", "ignore"],
 				});
 				bridge.stdin.on("error", () => {});
+				bridge.on("error", cancel);
 				const lines = createInterface({ input: bridge.stdout })[Symbol.asyncIterator]();
 				run = async (...argv) => {
-					bridge.stdin.write(`${JSON.stringify(argv)}\n`);
-					const result = JSON.parse((await lines.next()).value);
-					if (result === null) throw Error("Guest command failed");
-					return result;
+					if (pending || stopping) throw Error("Guest busy or cancelled");
+					pending = true;
+					try {
+						bridge.stdin.write(`${JSON.stringify(argv)}\n`);
+						const result = JSON.parse((await lines.next()).value);
+						if (result === null) throw Error("Guest command failed");
+						return result;
+					} finally {
+						pending = false;
+					}
 				};
 			}
 			const state = await host.start(run);
 			for (let i = 0; i < 160; i++) {
 				if (await run("xdotool", "search", "--name", "^Merchant$").catch(() => "")) {
 					const windows = JSON.parse(await run("agent-desktop", "list-windows").catch(() => "{}"));
-					if (windows.data?.some((w) => w.is_focused && w.title === "Merchant"))
-						return await use(await desktopTask(spec, arm, run, state), run, id);
+					if (windows.data?.some((w) => w.is_focused && w.title === "Merchant")) {
+						const task = await desktopTask(spec, arm, run, state);
+						const call = async (name, args, signal) => {
+							signal?.throwIfAborted();
+							signal?.addEventListener("abort", cancel, { once: true });
+							try {
+								return await task.call(name, args, signal);
+							} finally {
+								signal?.removeEventListener("abort", cancel);
+							}
+						};
+						return await use({ ...task, call }, run, id);
+					}
 				}
 				await delay(100);
 			}
 			throw Error("Desktop did not become ready");
 		}
+		const shell = {
+			tools: [
+				tool(
+					"shell",
+					"Run a Bash command in /work on Debian with Python 3. Files persist. Output capped at 8000 characters.",
+					{ command: string },
+				),
+			],
+			call: async (_, args) =>
+				run(
+					"bash",
+					"-c",
+					// biome-ignore lint/suspicious/noTemplateCurlyInString: PIPESTATUS is expanded by Bash.
+					'timeout 12 bash -c "$1" 2>&1 | head -c 8000; echo; echo exit=${PIPESTATUS[0]}',
+					"_",
+					args.command,
+				),
+		};
+		if (toolperf.includes(name)) return await use(await upstreamTask(name, run, shell), run);
 		const t = task(name, seed);
 		const populate = (files) =>
 			run(
@@ -88,22 +132,7 @@ export async function guest({ name, seed, arm, alternate }, use) {
 				prompt: `${t.prompt}\nAvailable workspace files: ${Object.keys(t.files).sort().join(", ")}`,
 				instructions:
 					"Use the shell in /work. Batch independent reads together. Compute, write and validate results in one command when practical. Use executable assertions to check constraints. Report the requested facts concisely.",
-				tools: [
-					tool(
-						"shell",
-						"Run a Bash command in /work on Debian with Python 3. Files persist. Output capped at 8000 characters.",
-						{ command: string },
-					),
-				],
-				// biome-ignore lint/suspicious/noTemplateCurlyInString: PIPESTATUS is expanded by Bash.
-				call: async (_, args) =>
-					run(
-						"bash",
-						"-c",
-						'timeout 12 bash -c "$1" 2>&1 | head -c 8000; echo; echo exit=${PIPESTATUS[0]}',
-						"_",
-						args.command,
-					),
+				...shell,
 				async verify(final) {
 					const read = (path) => run("cat", "--", path).catch(() => "");
 					let pass = await t.verify(final, read);
@@ -126,6 +155,7 @@ export async function guest({ name, seed, arm, alternate }, use) {
 		);
 	} finally {
 		bridge?.stdin.end();
+		await stopping;
 		await host?.close();
 		await podman("rm", "-t", "0", "-f", id);
 	}

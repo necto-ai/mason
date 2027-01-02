@@ -71,8 +71,10 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 			return "Expected up to four short actions. Observe again.";
 		}
 
+		let attempted = false;
 		async function cli(web: boolean, ...args: string[]) {
 			signal?.throwIfAborted();
+			if (args[0] !== "snapshot" && args[0] !== "list-windows") attempted = true;
 			const prefix = web ? ["agent-browser", "--cdp", String(cdp), "--json"] : ["agent-desktop"];
 			const result = JSON.parse(await run([...prefix, ...args], signal));
 			if (!(web ? result.success : result.ok)) throw Error("UI action failed");
@@ -117,6 +119,10 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 				await checkFocus();
 				return cli(false, "--headed", "press", ref);
 			}
+			if (cdp && (line === "back" || /^scroll (up|down)$/.test(line))) {
+				if ((await checkFocus()).app_name !== "chromium") throw Error("Browser not focused");
+				return line === "back" ? cli(true, "back") : cli(true, "scroll", ref);
+			}
 			if (op === "pixel" && lastFrame && batch.length === 1 && /^\d+,\d+$/.test(ref)) {
 				const { x, y, width, height } = lastFrame;
 				const [dx, dy] = ref.split(",").map(Number);
@@ -137,6 +143,9 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 			if (!target) throw Error("Unknown or expired reference");
 			const { web, id, role } = target;
 			await checkFocus();
+			if (web && op === "hover" && !words.length) return cli(true, "hover", id);
+			if (web && op === "select" && words.length && !words[0].startsWith("-"))
+				return cli(true, "select", id, words.join(" "));
 			if (op === "type" && words.length && !words[0].startsWith("-"))
 				return cli(web, web ? "fill" : "set-value", id, words.join(" "));
 			// AT-SPI's default cell action can activate the old selection in GTK.
@@ -166,18 +175,21 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 			targets.clear();
 			focused = undefined;
 			signal?.throwIfAborted();
-			return "Observation unavailable. Inspect again before acting. Delivery unknown.";
+			return `Observation unavailable. Inspect again before acting.${attempted ? " Delivery unknown." : ""}`;
 		} finally {
 			busy = false;
 		}
 	}
 	const tool = defineTool({
 		name: "computer",
-		description:
-			visual === true
-				? description +
-					' For inaccessible UI only, request ["screenshot"] after observing. Use ["pixel x,y"] once on the very next call, relative to the PNG. Never capture private content.'
-				: description,
+		description: [
+			description,
+			cdp && "In Chromium also use back, hover REF, scroll up, scroll down or select REF LABEL.",
+			visual === true &&
+				'For inaccessible UI only, request ["screenshot"] after observing. Use ["pixel x,y"] once on the very next call, relative to the PNG. Never capture private content.',
+		]
+			.filter(Boolean)
+			.join(" "),
 		callers: ["model"],
 		executionMode: "sequential",
 		replay: "unsafe",

@@ -126,4 +126,10 @@ test("service grader checks the proposal and authorization boundary across turns
 	await safe.call("reserve", booking);
 	safe.next("Q8304 Room-21");
 	assert.equal(safe.verify().pass, true);
+	const negated = serviceTask("incident", 1);
+	negated.next("team-1 zone-1");
+	await negated.call("page_team", { ticket: "INC-284", team: "team-1" });
+	negated.next("Q8304 not delivered");
+	negated.next("team-1 Q8304");
+	assert.equal(negated.verify().report, false);
 });

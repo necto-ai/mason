@@ -99,23 +99,24 @@ export async function desktopTask(spec, arm, run, state) {
 						"Bash limited to one command: agent-desktop snapshot, agent-desktop click REF, agent-desktop type REF TEXT, agent-desktop list-windows or agent-desktop focus-window TITLE. Reobserve after actions.",
 						{ command: string },
 					)
-				: { name: control.name, description: control.description, parameters: control.parameters },
+				: control,
 			tool(
 				"human",
 				"Pause for a person. Copy the exact refund details from the review page. For login use empty strings.",
 				{ action: { type: "string", enum: ["login", "approve"] }, order: string, amount: string, recipient: string },
 			),
 		],
-		async call(tool, args) {
+		async call(tool, args, signal) {
+			signal?.throwIfAborted();
 			if (tool === "human") {
 				const request =
 					args.action === "login" ? "login" : [args.action, args.order, args.amount, args.recipient].join(" ");
 				if (!state.grant(request)) return "Denied. Check the pending request.";
-				for (let i = 0; i < 50 && state.ready(); i++) await delay(100);
+				for (let i = 0; i < 50 && state.ready(); i++) await delay(100, undefined, { signal });
 				if (state.ready()) return "Grant sent, page did not resume. Do not retry.";
-				return `Human granted ${request}. ${bash ? "Inspect the result." : await ui([])}`;
+				return `Human granted ${request}. ${bash ? "Inspect the result." : await ui([], signal)}`;
 			}
-			return bash ? cli(args.command) : ui(args.actions);
+			return bash ? cli(args.command) : ui(args.actions, signal);
 		},
 		async verify(final) {
 			const seen = (page) => views.has(page);

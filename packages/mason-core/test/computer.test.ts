@@ -169,3 +169,33 @@ test("do not target an unidentified window or reuse references from a rejected b
 	assert.match(await actions(["click #1"]), /Stopped/);
 	assert.deepEqual(writes, []);
 });
+
+test("failed reads distinguish uncertain writes, and redacted or offscreen descendants are not actionable", async () => {
+	let count = 0;
+	const { actions } = createComputerSession({
+		async run(argv) {
+			if (argv.includes("list-windows")) return windows;
+			if (!argv.includes("snapshot")) return response({});
+			if (count++ !== 1) throw Error("offline");
+			return response({
+				tree: {
+					role: "window",
+					children: [
+						{
+							role: "group",
+							states: ["offscreen"],
+							children: [{ role: "webarea", name: "private", ref_id: "@s:e8" }],
+						},
+						{ role: "text", name: "Recovery code", value: "\nprivate", ref_id: "@s:e5" },
+						{ role: "button", name: "Submit", ref_id: "@s:e9" },
+					],
+				},
+			});
+		},
+	});
+	assert.doesNotMatch(await actions([]), /Delivery unknown/);
+	const screen = await actions(["observe"]);
+	assert.doesNotMatch(screen, /private/);
+	assert.match(screen, /#1 button Submit/);
+	assert.match(await actions(["click #1"]), /Delivery unknown/);
+});

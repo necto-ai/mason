@@ -86,8 +86,7 @@ test("opt-in visual fallback captures one window and uses its local pixel coordi
 	const { BACKGROUND_CONTEXT: ctx } = await import("@earendil-works/chord/context");
 	const { createComputerSession, createHelper, ToolResultEntry } = await import("../../packages/mason-core/index.ts");
 	await guest({ name: "lost", seed: 3, arm: "hybrid" }, async (_, run) => {
-		const tree = JSON.parse(await run("agent-desktop", "snapshot", "--include-bounds", "--max-depth", "30")).data
-			.tree;
+		const tree = JSON.parse(await run("agent-desktop", "snapshot", "--include-bounds", "--max-depth", "30")).data.tree;
 		function find(node) {
 			if (node.name === "Inbox") return node.bounds;
 			return node.children?.map(find).find(Boolean);
@@ -123,5 +122,33 @@ test("opt-in visual fallback captures one window and uses its local pixel coordi
 			await helper.close();
 			await rm(home, { recursive: true, force: true });
 		}
+	});
+});
+
+test("cancelling an active observation retires the guest and rejects further actions", async () => {
+	await guest({ name: "lost", seed: 1, arm: "hybrid" }, async ({ call }) => {
+		const ctrl = new AbortController();
+		const result = call("computer", { actions: [] }, ctrl.signal);
+		ctrl.abort();
+		await assert.rejects(result, { name: "AbortError" });
+		assert.match(await call("computer", { actions: ["click #1"] }), /unavailable/);
+	});
+});
+
+test("hybrid back, hover, scroll and selection drive the existing browser", async () => {
+	await guest({ name: "lost", seed: 1, arm: "hybrid" }, async ({ call }, run) => {
+		const html =
+			'<title>Choice</title><select aria-label="Size"><option>Small</option><option>Very large</option></select><div style="height:3000px"></div>';
+		await run("agent-browser", "--cdp", "9222", "open", `data:text/html,${encodeURIComponent(html)}`);
+		const act = (...actions) => call("computer", { actions });
+		let view = await act();
+		const ref = () => view.match(/combobox.*?(#\d+)/)?.[1];
+		assert.ok(ref(), view);
+		view = await act(`hover ${ref()}`);
+		assert.doesNotMatch(view, /Stopped/);
+		view = await act(`select ${ref()} Very large`);
+		assert.match(view, /Very large.*selected/);
+		assert.doesNotMatch(await act("scroll down"), /Stopped/);
+		assert.match(await act("back"), /Refund/);
 	});
 });

@@ -1,5 +1,6 @@
 import { cases } from "./desktop.mjs";
 import { services } from "./services.mjs";
+import { toolperf } from "./toolperf.mjs";
 import { cases as work } from "./work.mjs";
 
 const engines = ["mason", "hermes"];
@@ -17,16 +18,25 @@ export function plan(suite, randomSeed = 312) {
 		}
 		return rows;
 	}
+	const upstream = suite === "toolperf";
 	const api = suite === "services";
 	const full = suite === "desktop" || suite === "confirmation",
 		alternate = suite === "layouts",
-		shell = suite === "work";
+		shell = upstream || suite === "work";
 	if (!(full || alternate || api || shell || suite === "smoke"))
-		throw Error("Choose smoke, desktop, confirmation, layouts, services or work");
+		throw Error("Choose smoke, desktop, confirmation, layouts, services, work or toolperf");
 	const rows = [];
-	for (const name of api ? services : shell ? work : full || alternate ? cases : ["lost", "picker"]) {
+	for (const name of api
+		? services
+		: upstream
+			? toolperf
+			: shell
+				? work
+				: full || alternate
+					? cases
+					: ["lost", "picker"]) {
 		const warmSeeds = shuffle([...seeds]).slice(0, 2);
-		for (const seed of api || shell || full ? seeds : [2]) {
+		for (const seed of upstream ? [1, 2, 3] : api || shell || full ? seeds : [2]) {
 			for (const warm of alternate ? [false, true] : [full && warmSeeds.includes(seed)]) {
 				for (const engine of engines) {
 					// The three-way ablation is on Mason. Compare the same hybrid tool directly against Hermes.

@@ -38,9 +38,12 @@ export async function mason({ tools, call, prompt, instructions, next }, baseUrl
 	const agent = await createHelper(
 		{ home, model: { provider: "bench", model, thinking: "low" } },
 		tools.map((t) => ({
+			executionMode: "sequential",
+			replay: "unsafe",
 			...t,
-			async execute(args) {
-				return { output: [{ type: "text", text: await call(t.name, args) }] };
+			async execute(args, _api, context) {
+				const active = context.abortSignal ? AbortSignal.any([signal, context.abortSignal]) : signal;
+				return { output: [{ type: "text", text: await call(t.name, args, active) }] };
 			},
 		})),
 		instructions,
@@ -85,7 +88,7 @@ export async function hermes({ tools, call, prompt, instructions, next }, baseUr
 				send({ prompt: more });
 				continue;
 			}
-			send({ text: await call(msg.name, msg.arguments) });
+			send({ text: await call(msg.name, msg.arguments, signal) });
 		}
 		throw Error("Hermes process exited");
 	} finally {

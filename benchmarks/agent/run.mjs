@@ -39,13 +39,13 @@ export async function trial(row) {
 					);
 					stats.primeMs = Math.round(performance.now() - before);
 				}
-				const call = async (name, args) => {
-					if (!task.tools.some((t) => t.name === name) || ++stats.tools > 24 || ctrl.signal.aborted)
+				const call = async (name, args, signal = ctrl.signal) => {
+					if (!task.tools.some((t) => t.name === name) || ++stats.tools > 24 || signal.aborted)
 						return "No more tools. Report.";
 					const t = performance.now();
 					let result;
 					try {
-						result = await task.call(name, args);
+						result = await task.call(name, args, signal);
 					} catch {
 						result = "UI or command failed. Inspect state before retrying.";
 					}
@@ -82,7 +82,7 @@ export async function trial(row) {
 
 const revision = "a34e26f9481f42ca6a55c7d1e6eb214fd734d508";
 const [suite, file] = process.argv.slice(2);
-if (!file) throw Error("Usage: node run.mjs smoke|desktop|confirmation|layouts|services|work path.jsonl");
+if (!file) throw Error("Usage: node run.mjs smoke|desktop|confirmation|layouts|services|work|toolperf path.jsonl");
 const jobs = Number(process.env.JOBS ?? 1);
 if (!Number.isInteger(jobs) || jobs < 1 || jobs > 8) throw Error("JOBS must be 1..8");
 const done = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(JSON.parse) : [];
