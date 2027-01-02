@@ -8,6 +8,8 @@ export interface ComputerOptions {
 	readonly run: (argv: readonly string[], signal?: AbortSignal) => Promise<string>;
 	/** Attach agent-browser only to the same visible, single-page Chromium. */
 	readonly cdp?: number;
+	/** Optional bounded text projection of approved Chromium pages, shown alongside compact controls. */
+	readonly pageText?: (signal?: AbortSignal) => Promise<string>;
 	/** Allow the model to request unredacted PNGs of the focused guest window. */
 	readonly visual?: boolean;
 }
@@ -17,7 +19,7 @@ const description =
 type Bounds = { x: number; y: number; width: number; height: number };
 type Window = { bounds?: Bounds; id?: string; title: string; app_name: string; is_focused: boolean };
 
-export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
+export function createComputerSession({ run, cdp, visual, pageText }: ComputerOptions) {
 	if (cdp !== undefined && (!Number.isInteger(cdp) || cdp < 1 || cdp > 65535))
 		throw new RangeError("Invalid CDP port");
 	let serial = 0;
@@ -92,12 +94,17 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 				.join(" | ")
 				.slice(0, 400);
 			if (!focused) return `${titles}\nNo identifiable focused window. Use focus TITLE or observe again.`;
-			const view =
+			const read = cdp && active?.app_name === "chromium" && !filter ? pageText : undefined;
+			let view =
 				cdp && active?.app_name === "chromium"
-					? browser(await cli(true, "snapshot"), register, filter)
+					? browser(await cli(true, "snapshot", ...(read ? ["-i", "-c"] : [])), register, filter, !!read)
 					: desktop((await cli(false, "snapshot", "--max-depth", "30")).tree, register, filter);
 			const visible = new Set(view.match(/#\d+\b/g) ?? []);
 			for (const id of targets.keys()) if (!visible.has(id)) targets.delete(id);
+			if (read) {
+				const text = redact(await read(signal));
+				view = `${text.length > 6000 ? `${text.slice(0, 5960)}\n[truncated]` : text}\nControls:\n${view}`;
+			}
 			const screen = `${titles}\n${view}`;
 			const stable = screen.replace(/#\d+\b/g, "#");
 			const repeated = stable === previous;

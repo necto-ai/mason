@@ -199,3 +199,33 @@ test("failed reads distinguish uncertain writes, and redacted or offscreen desce
 	assert.match(screen, /#1 button Submit/);
 	assert.match(await actions(["click #1"]), /Delivery unknown/);
 });
+
+test("a bounded page reader includes navigation at both ends and find recovers omitted controls", async () => {
+	const refs = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`e${i + 1}`, { role: "link" }]));
+	const snapshot = Array.from({ length: 50 }, (_, i) => `- link "Item ${i + 1}" [ref=e${i + 1}]`).join("\n");
+	const writes: string[][] = [];
+	let reads = 0;
+	const { actions } = createComputerSession({
+		cdp: 9222,
+		pageText: async () => {
+			reads++;
+			return `PIN: private\n${"x".repeat(9000)}`;
+		},
+		async run(argv) {
+			if (argv.includes("list-windows")) return windows;
+			if (argv.includes("snapshot")) return JSON.stringify({ success: true, data: { snapshot, refs } });
+			writes.push([...argv]);
+			return JSON.stringify({ success: true });
+		},
+	});
+	const screen = await actions([]);
+	assert.ok(screen.length < 8100);
+	assert.match(screen, /truncated/);
+	assert.match(screen, /Item 50/);
+	assert.doesNotMatch(screen, /private|Item 21/);
+	await actions(["click #21"]);
+	assert.deepEqual(writes, []);
+	const found = await actions(["find Item 21"]);
+	assert.match(found, /Item 21/);
+	assert.equal(reads, 2);
+});

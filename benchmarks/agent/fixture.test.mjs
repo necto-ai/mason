@@ -154,33 +154,45 @@ test("hybrid back, hover, scroll and selection drive the existing browser", asyn
 });
 
 test("the ordinary durable agent receives a report without the helper's observations", async () => {
-	const {mkdtemp,rm}=await import("node:fs/promises");
-	const {tmpdir}=await import("node:os");
-	const {BACKGROUND_CONTEXT:ctx}=await import("@earendil-works/chord/context");
-	const {createAgent, ToolResultEntry}=await import("../../packages/mason-core/index.ts");
-	const {computerExtension}=await import("../../examples/computer-use/extension.mts");
-	const home=await mkdtemp(`${tmpdir()}/mason-parent-`);
-	let closed=false;
-	const ext=computerExtension({
-		home:`${home}/helper`,
-		faux:[{call:"read_page", arguments:{}}, "Only the report"]
-	}, async use=>{
-		try {
-			return await guest({name:"lost",seed:3,arm:"hybrid"},(_,run)=>use({run:argv=>run(...argv),cdp:9222,publicPage:true}));
-		} finally {closed=true;}
-	});
-	const {agent}=await createAgent({
-		home, extensions:[ext], faux:[{call:"codemode",arguments:{code:'return await tools.inspect_computer({task:"Look at the order list"})'}}, "Done"]
+	const { mkdtemp, rm } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const { BACKGROUND_CONTEXT: ctx } = await import("@earendil-works/chord/context");
+	const { createAgent, ToolResultEntry } = await import("../../packages/mason-core/index.ts");
+	const { computerExtension } = await import("../../examples/computer-use/extension.mts");
+	const home = await mkdtemp(`${tmpdir()}/mason-parent-`);
+	let closed = false;
+	const ext = computerExtension(
+		{
+			home: `${home}/helper`,
+			faux: [{ call: "computer", arguments: { actions: [] } }, "Only the report"],
+		},
+		async (use) => {
+			try {
+				return await guest({ name: "lost", seed: 3, arm: "hybrid" }, (_, run) =>
+					use({ run: (argv) => run(...argv), cdp: 9222, publicPage: true }),
+				);
+			} finally {
+				closed = true;
+			}
+		},
+	);
+	const { agent } = await createAgent({
+		home,
+		extensions: [ext],
+		faux: [
+			{ call: "codemode", arguments: { code: 'return await tools.inspect_computer({task:"Look at the order list"})' } },
+			"Done",
+		],
 	});
 	try {
-		const sub=await agent.submit("Inspect the desktop","followUp");
-		assert.equal((await sub.wait(ctx)).status,"done");
-		assert.equal(closed,true);
-		const history=JSON.stringify((await agent.entries()).filter(ToolResultEntry.is));
-		assert.match(history,/Only the report/);
-		assert.doesNotMatch(history,/Payment history|Refund|VISA-/);
+		const sub = await agent.submit("Inspect the desktop", "followUp");
+		assert.equal((await sub.wait(ctx)).status, "done");
+		assert.equal(closed, true);
+		const history = JSON.stringify((await agent.entries()).filter(ToolResultEntry.is));
+		assert.match(history, /Only the report/);
+		assert.doesNotMatch(history, /Payment history|Refund|VISA-/);
 	} finally {
 		await agent.close();
-		await rm(home,{recursive:true,force:true});
+		await rm(home, { recursive: true, force: true });
 	}
 });

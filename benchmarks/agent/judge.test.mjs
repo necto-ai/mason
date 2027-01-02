@@ -133,3 +133,34 @@ test("service grader checks the proposal and authorization boundary across turns
 	negated.next("team-1 Q8304");
 	assert.equal(negated.verify().report, false);
 });
+
+test("upstream tasks use the same cases and repetitions on both agents", () => {
+	for (const name of ["toolperf", "browser", "reading", "logs", "services"]) {
+		const rows = plan(name);
+		assert.equal(rows.length, name === "services" ? 30 : name === "logs" ? 10 : 54);
+		for (const pair of Object.values(Object.groupBy(rows, (r) => `${r.name}/${r.seed}`))) {
+			assert.deepEqual(pair.map((r) => r.engine).sort(), ["hermes", "mason"]);
+			assert.equal(pair[0].arm, pair[1].arm);
+		}
+	}
+});
+
+test("the price check considers both pages of both categories", async () => {
+	const { highestPrice } = await import("./browser.mjs");
+	const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const dir = await mkdtemp(`${tmpdir()}/prices-`);
+	try {
+		for (const path of ["mystery_3", "historical-fiction_4"]) {
+			const folder = `${dir}/books/catalogue/category/books/${path}`;
+			await mkdir(folder, { recursive: true });
+			const entry = (name, price) =>
+				`<article class="product_pod"><a title="${name}"><p class="price_color">£${price}</p></article>`;
+			await writeFile(`${folder}/index.html`, entry("Lower", "9.99").repeat(20));
+			await writeFile(`${folder}/page-2.html`, entry("Last", path === "mystery_3" ? "10.99" : "9.99").repeat(9));
+		}
+		assert.deepEqual(await highestPrice(dir), ["Mystery", "Last", "10.99"]);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});

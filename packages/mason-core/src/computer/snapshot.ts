@@ -80,14 +80,20 @@ export function browser(
 	data: { snapshot: string; refs?: Record<string, { role: string }> },
 	register: Register,
 	filter = "",
+	compact = false,
 ) {
 	const ids = new Map<string, string>();
 	for (const [id, info] of Object.entries(data.refs ?? {}))
 		ids.set(id, register({ id: `@${id}`, role: info.role, web: true }));
-	return limit(
-		data.snapshot
-			.replace(/\[ref=(e\d+)\]/g, (_, id) => ids.get(id) ?? "")
-			.replace(/, ref=(e\d+)\]/g, (_, id) => `] ${ids.get(id) ?? ""}`),
-		filter,
-	);
+	const text = data.snapshot
+		.replace(/\[ref=(e\d+)\]/g, (_, id) => ids.get(id) ?? "")
+		.replace(/, ref=(e\d+)\]/g, (_, id) => `] ${ids.get(id) ?? ""}`);
+	if (!compact) return limit(text, filter);
+	const controls = redact(text)
+		.split("\n")
+		.filter((l) => l.includes("#"))
+		.map((l) => l.replace(/^\s*- (?:link )?/, ""));
+	return controls.length > 23
+		? [...controls.slice(0, 16), "[more controls, use find TEXT]", ...controls.slice(-7)].join("\n").slice(0, 1600)
+		: controls.join("\n").slice(0, 1600);
 }

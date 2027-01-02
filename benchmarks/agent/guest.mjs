@@ -26,7 +26,7 @@ export async function guest({ suite, name, seed, arm, alternate }, use) {
 			if (e.stdout?.startsWith("{")) return e.stdout;
 			throw Error("Guest command failed");
 		});
-	const web = suite === "browser" ? await site(name) : null;
+	const web = ["browser", "reading"].includes(suite) ? await site(name, suite === "reading") : null;
 	const desktop = cases.includes(name) || !!web;
 	const spec = fixture(name, seed, alternate);
 	const host = desktop && !web ? await merchant(spec) : null;

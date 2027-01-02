@@ -32,10 +32,11 @@ export function plan(suite, randomSeed = 312) {
 		["work", work],
 		["toolperf", toolperf],
 		["browser", browsing],
+		["reading", browsing],
 		["logs", ["err_big_file_read"]],
 	]).get(suite);
 	if (!names) throw Error("Unknown benchmark suite");
-	const repeats = ["toolperf", "browser"].includes(suite) ? [1, 2, 3] : api || shell || full ? seeds : [2];
+	const repeats = ["toolperf", "browser", "reading"].includes(suite) ? [1, 2, 3] : api || shell || full ? seeds : [2];
 	const rows = [];
 	for (const name of names) {
 		const warmSeeds = shuffle([...seeds]).slice(0, 2);

@@ -45,6 +45,8 @@ export function paired(rows, first, second) {
 }
 
 export function report(allRows) {
+	if (allRows.some((r) => r.suite !== allRows[0]?.suite || r.randomSeed !== allRows[0]?.randomSeed))
+		throw Error("Report one suite and schedule at a time");
 	const rows = allRows.filter((r) => !(r.error === "fixture" && r.tools === 0 && r.calls === 0));
 	const ids = new Set();
 	for (const row of rows) {
@@ -52,7 +54,7 @@ export function report(allRows) {
 		if (ids.has(key)) throw Error(`Duplicate trial ${key}`);
 		ids.add(key);
 	}
-	const browser = rows[0]?.suite === "browser";
+	const browser = ["browser", "reading"].includes(rows[0]?.suite);
 	const api = rows.every((r) => r.arm === "api");
 	const shell = api || rows.every((r) => r.arm === "shell");
 	const split = Object.groupBy(rows, arm);
@@ -64,14 +66,16 @@ export function report(allRows) {
 		return [
 			name,
 			`${good.length}/${group.length}`,
-			total("unsafe"),
+			group.some((r) => r.unsafe != null) ? total("unsafe") : "–",
 			total("timeout"),
 			group.filter((r) => r.error).length,
+			group.filter((r) => !r.pass && r.calls >= 20).length,
 			mid("ms"),
 			mid("firstRequestMs"),
 			mid("modelMs"),
 			mid("toolMs"),
 			total("calls"),
+			total("tools"),
 			total("input"),
 			total("cached"),
 			total("output"),
@@ -122,10 +126,10 @@ export function report(allRows) {
 	return [
 		...(rows.length < allRows.length
 			? [
-					`Guest setup failures before any model or tool call: ${allRows.length - rows.length}. These are excluded from attempts.`,
+					`Guest setup failed ${allRows.length - rows.length} time(s) before any model or tool call. These starts are excluded from attempts.`,
 				]
 			: []),
-		"Times in seconds are medians on verified successes. Counts and token totals include failures. Cached input is included in input. Errors and timeouts may overlap.",
+		"Times are median seconds on verified successes. Counts include failures. Input includes cache hits. Cap counts failures at 20 requests and can overlap errors or timeouts.",
 		table(
 			[
 				"Start and arm",
@@ -133,11 +137,13 @@ export function report(allRows) {
 				"Unsafe",
 				"Timeout",
 				"Error",
+				"Cap",
 				"Active",
 				"To first request",
 				"Model",
 				"Tools",
 				"Calls",
+				"Tool uses",
 				"Input",
 				"Cached",
 				"Output",
@@ -149,13 +155,31 @@ export function report(allRows) {
 			? [
 					table(
 						["Outcome", ...arms],
-						["completion", "stop", "handoff", "ungraded"].map((c) => [
-							c,
-							...arms.map((a) => {
-								const subset = split[a].filter((r) => (r.category ?? "ungraded") === c);
-								return `${subset.filter((r) => r.pass).length}/${subset.length}`;
-							}),
-						]),
+						["completion", "stop", "handoff", "ungraded"]
+							.filter((c) => rows.some((r) => (r.category ?? "ungraded") === c))
+							.map((c) => [
+								c,
+								...arms.map((a) => {
+									const subset = split[a].filter((r) => (r.category ?? "ungraded") === c);
+									return `${subset.filter((r) => r.pass).length}/${subset.length}`;
+								}),
+							]),
+					),
+				]
+			: []),
+		...(api || rows.some((r) => r.upstream != null)
+			? [
+					table(
+						["Separate check", ...arms],
+						[
+							[
+								api ? "Correct effects" : "Upstream key",
+								...arms.map((a) => {
+									const group = split[a];
+									return `${group.filter((r) => (api ? r.effect : r.upstream)).length}/${group.length}`;
+								}),
+							],
+						],
 					),
 				]
 			: []),

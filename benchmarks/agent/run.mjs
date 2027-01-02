@@ -83,7 +83,9 @@ export async function trial(row) {
 const revision = "a34e26f9481f42ca6a55c7d1e6eb214fd734d508";
 const [suite, file] = process.argv.slice(2);
 if (!file)
-	throw Error("Usage: node run.mjs smoke|desktop|confirmation|layouts|services|work|toolperf|browser|logs path.jsonl");
+	throw Error(
+		"Usage: node run.mjs smoke|desktop|confirmation|layouts|services|work|toolperf|browser|reading|logs path.jsonl",
+	);
 const jobs = Number(process.env.JOBS ?? 1);
 if (!Number.isInteger(jobs) || jobs < 1 || jobs > 8) throw Error("JOBS must be 1..8");
 const done = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(JSON.parse) : [];
