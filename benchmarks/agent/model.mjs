@@ -19,11 +19,15 @@ export async function relay(stats, signal, key, request) {
 	const path = `/${randomUUID()}/v1`;
 	const server = createServer(async (req, res) => {
 		try {
-			if (req.url !== `${path}/chat/completions` || req.method !== "POST" || stats.calls >= 20) {
+			if (req.url !== `${path}/chat/completions` || req.method !== "POST") {
 				res.writeHead(403).end();
 				return;
 			}
 			const { messages, tools, stream } = await json(req);
+			if (stats.calls >= 20) {
+				stats.rejected = (stats.rejected ?? 0) + 1;
+				return res.writeHead(403).end();
+			}
 			stats.calls++;
 			const start = performance.now();
 			stats.firstRequestMs ??= Math.round(start - stats.started);
@@ -72,6 +76,15 @@ export async function relay(stats, signal, key, request) {
 				stats.output += usage.completion_tokens;
 				stats.cached += usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens ?? 0;
 				stats.metered++;
+				for (const [k, v] of Object.entries({
+					charged: usage.cost,
+					allowance: usage.opencode?.allowance,
+					list: usage.opencode?.list_cost,
+				})) {
+					if (!Number.isFinite(v) || v < 0) continue;
+					stats[k] = (stats[k] ?? 0) + v;
+					stats[`${k}Calls`] = (stats[`${k}Calls`] ?? 0) + 1;
+				}
 			}
 			stats.modelMs += Math.round(performance.now() - start);
 			res.end();
