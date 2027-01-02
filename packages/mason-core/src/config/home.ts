@@ -3,21 +3,13 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export interface Home {
-	readonly home: string;
-	readonly serviceDir: string;
-	readonly soul: string;
-	readonly settings: string;
-	readonly auth: string;
-	readonly workspaceDir: string;
-	readonly dataDir: string;
-}
+export type Home = Readonly<ReturnType<typeof home>>;
 
 export function defaultHome(name = "mason"): string {
 	return join(homedir(), ".mason", name);
 }
 
-export function home(path: string): Home {
+export function home(path: string) {
 	const serviceDir = join(path, "service");
 	return {
 		home: path,
@@ -32,13 +24,7 @@ export function home(path: string): Home {
 
 export async function ensureHome(paths: Home, soul: string, local = true): Promise<void> {
 	const directories = [paths.home, paths.serviceDir, paths.dataDir];
-	if (local)
-		directories.push(
-			join(paths.home, "agent"),
-			join(paths.home, "agent", "skills"),
-			join(paths.home, "agent", "log"),
-			paths.workspaceDir,
-		);
+	if (local) for (const sub of ["", "skills", "log", "workspace"]) directories.push(join(paths.home, "agent", sub));
 	for (const directory of directories) {
 		await mkdir(directory, { recursive: true, mode: 0o700 });
 		await chmod(directory, 0o700).catch(() => undefined);

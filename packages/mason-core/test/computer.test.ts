@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { createComputerSession, createHelper, ToolResultEntry } from "../index.ts";
+import { createAgent, createComputerSession, createHelper, ToolResultEntry } from "../index.ts";
 
 const response = (data: unknown) => JSON.stringify({ ok: true, data });
 const windows = response([{ id: "web", title: "Shop", is_focused: true, app_name: "chromium" }]);
@@ -239,4 +239,97 @@ test("a bounded page reader includes navigation at both ends and find recovers o
 		writes.map((r) => r.at(-1)),
 		["@e29"],
 	);
+});
+
+test("durable computer profile shares targets, gates nested calls and expires input on handback", async (t) => {
+	const home = await mkdtemp(join(tmpdir(), "computer-"));
+	t.after(() => rm(home, { recursive: true, force: true }));
+	let revision = 0,
+		permitted = true,
+		calls = 0;
+	const writes: string[][] = [];
+	const computer = {
+		cdp: 9222,
+		revision: () => revision,
+		async guard<T>(fn: () => Promise<T>) {
+			if (!permitted) throw Error("Control held");
+			calls++;
+			return fn();
+		},
+		async run(argv: readonly string[]) {
+			if (argv.includes("list-windows")) return windows;
+			if (argv.includes("snapshot"))
+				return JSON.stringify({
+					success: true,
+					data: { snapshot: "button Open [ref=e7]", refs: { e7: { role: "button" } } },
+				});
+			writes.push([...argv]);
+			return JSON.stringify({ success: true });
+		},
+	};
+	const click = { call: "browser", arguments: { actions: ["click #1"] } };
+	const { agent } = await createAgent({
+		home,
+		computer,
+		faux: [
+			{ call: "desktop", arguments: { actions: [] } },
+			"done",
+			{ call: "bash", arguments: { command: "echo should-never-run" } },
+			"blocked",
+			click,
+			"checked",
+			{ call: "codemode", arguments: { code: "return await tools.browser({actions:['click #2']})" } },
+			"clicked",
+		],
+	});
+	try {
+		const state = await agent.conversation.agent(ctx);
+		assert.deepEqual(state.tools.map((t) => t.name).sort(), ["bash", "browser", "codemode", "desktop"]);
+		const turn = async () => {
+			assert.equal((await (await agent.submit("Inspect", "followUp")).wait(ctx)).status, "done");
+			return JSON.stringify((await agent.entries()).filter(ToolResultEntry.is).at(-1));
+		};
+		assert.match(await turn(), /Open #1/);
+		permitted = false;
+		assert.match(await turn(), /Control held/);
+		permitted = true;
+		revision++;
+		assert.match(await turn(), /Control changed.*Open #2/);
+		assert.equal(writes.length, 0);
+		assert.match(await turn(), /Open #3/);
+		assert.equal(calls, 4);
+		assert.deepEqual(writes, [["agent-browser", "--cdp", "9222", "--json", "click", "@e7"]]);
+	} finally {
+		await agent.close();
+	}
+	const reopened = await createAgent({ home, computer, faux: true });
+	try {
+		const state = await reopened.agent.conversation.agent(ctx);
+		assert.deepEqual(state.tools.map((t) => t.name).sort(), ["bash", "browser", "codemode", "desktop"]);
+	} finally {
+		await reopened.agent.close();
+	}
+});
+
+test("a control change during the focus check prevents dispatch and forces fresh observation", async () => {
+	let epoch = 0;
+	let reads = 0;
+	const writes: string[][] = [];
+	const session = createComputerSession({
+		revision: () => epoch,
+		async run(argv) {
+			if (argv.includes("list-windows")) {
+				if (++reads === 2) epoch++;
+				return response([{ id: "dialog", is_focused: true, title: "Support", app_name: "gtk" }]);
+			}
+			if (argv.includes("snapshot")) return native;
+			writes.push([...argv]);
+			return response({});
+		},
+	});
+	assert.match(await session.actions([]), /Invoice/);
+	await session.actions(["click #1"]);
+	assert.match(await session.actions(["click #1"]), /Control changed.*Invoice/s);
+	assert.equal(writes.length, 0);
+	await assert.rejects(createAgent({ computer: { cdp: 0, run: async () => "" } }), /CDP/);
 });

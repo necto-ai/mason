@@ -189,15 +189,39 @@ only route from private memory to shared discovery through these APIs.
 
 ## Tools
 
-A fresh conversation declares `codemode`, `bash` and `read_image` directly. Device tools are not deferred: the model
+By default, a fresh conversation declares `codemode`, `bash` and `read_image` directly. Device tools are not deferred: the model
 runs Bash for text and commands and `read_image` for a JPEG, PNG, GIF or WebP attachment on the same device, never
 text, without a search step. With `routines: true`, the native `list_routines` and `set_routine` tools are also
 declared directly.
 
 `codemode` is the discovery and call surface for external integrations: MCP servers and opt-in extension tools are
 deferred, and the model finds them with `searchTools()` inside a codemode script and calls them as
-`await tools.<name>(args)`, without loading them into its declared list. Device and routine tools are not part of the
+`await tools.<name>(args)`, without loading them into its declared list. By default, device and routine tools are outside the
 codemode catalog. See [tool discovery](extensions-and-tools.md#tool-discovery).
+
+### Direct computer use
+
+Pass a host-owned device to the durable agent. No helper is started.
+
+```ts
+const { agent } = await createAgent({ home, ssh: device.ssh, computer: device.computer });
+```
+
+With this option the base tool set is `desktop`, `browser`, `bash` and `codemode`. The first three
+are also callable inside codemode. Await one screen operation at a time. Both graphical tools share
+[one set of current targets](extensions-and-tools.md#direct-computer-tools). The default
+`read_image` tool is omitted. Explicitly enabled routines, skills and extensions still apply.
+
+The host supplies a bounded `run(argv, signal)` on the isolated screen and the `cdp` port of its
+visible Chromium instance. Optional `open(url, signal)` and `launch(name, signal)` callbacks must
+enforce the deployment's URL and application policies. The host owns session cleanup.
+Keep shell users away from display and browser sockets. Omitting `ssh` runs Bash on the host.
+
+For human takeover provide a reentrant `guard(action)` around registered tool executions, including
+nested calls. Block new work and drain active work before granting input. The transport must enforce
+ownership independently and change `revision()` on each transfer or screen replacement. Mason discards
+previous targets and observes instead of replaying the next action. Background processes, services and
+already submitted external operations have their own lifetimes. Chat steering alone cannot stop them.
 
 ## SSH execution device
 
@@ -375,6 +399,7 @@ The [offline dream example](../../../examples/dream/main.mts) installs
 | `instructions` | Code or home JSON | Optional deployment-specific guidance placed in the fixed deployment-instructions block. |
 | `storage` | Code | Use SQLite by default, or keep conversation state in memory. |
 | `faux` | Code | Use a scripted model for offline runs. |
+| `computer` | Code | Attach [direct computer tools](#direct-computer-use) to the current agent. |
 | `ssh` | Code or home JSON | Use a separate [SSH device](#ssh-execution-device) for tools and workspace I/O. |
 | `extensions` | Code or trusted home modules | Register [tools and services](extensions-and-tools.md#extensions-from-a-home). |
 

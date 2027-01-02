@@ -12,6 +12,10 @@ export interface ComputerOptions {
 	readonly pageText?: (signal?: AbortSignal) => Promise<string>;
 	/** Allow the model to request unredacted PNGs of the focused guest window. */
 	readonly visual?: boolean;
+	/** Change on every control handoff or screen replacement. */
+	readonly revision?: () => number;
+	readonly launch?: (app: string, signal?: AbortSignal) => Promise<void>;
+	readonly open?: (url: string, signal?: AbortSignal) => Promise<void>;
 }
 
 const description =
@@ -19,10 +23,16 @@ const description =
 type Bounds = { x: number; y: number; width: number; height: number };
 type Window = { bounds?: Bounds; id?: string; title: string; app_name: string; is_focused: boolean };
 
-export function createComputerSession({ run, cdp, visual, pageText }: ComputerOptions) {
+export function createComputerSession(options: ComputerOptions) {
+	const { cdp, visual, pageText, revision, open } = options;
 	if (cdp !== undefined && (!Number.isInteger(cdp) || cdp < 1 || cdp > 65535))
 		throw new RangeError("Invalid CDP port");
 	let serial = 0;
+	let seen = revision?.();
+	async function run(argv: string[], signal?: AbortSignal) {
+		if (seen !== revision?.()) throw Error("Control changed");
+		return options.run(argv, signal);
+	}
 	let busy = false;
 	let focused: string | undefined;
 	let previous = "";
@@ -64,7 +74,7 @@ export function createComputerSession({ run, cdp, visual, pageText }: ComputerOp
 		return key;
 	};
 
-	async function actions(batch: readonly string[], signal?: AbortSignal) {
+	async function actions(batch: readonly string[], signal?: AbortSignal, driver = "computer") {
 		if (busy) return "Wait for the previous call";
 		const lastFrame = frame;
 		frame = undefined;
@@ -121,12 +131,19 @@ export function createComputerSession({ run, cdp, visual, pageText }: ComputerOp
 		}
 		async function act(line: string) {
 			const [op, ref, ...words] = line.split(" ");
+			let start: typeof open;
+			if (driver === "browser" && op === "open") start = open;
+			if (driver === "desktop" && op === "launch") start = options.launch;
+			if (start && ref && !words.length) {
+				attempted = true;
+				return start(ref, signal);
+			}
 			if (op === "focus" && ref && !ref.startsWith("-")) return cli(false, "focus-window", "--title", line.slice(6));
 			if (op === "key" && ref && /^[a-z0-9][a-z0-9+_-]*$/i.test(ref)) {
 				await checkFocus();
 				return cli(false, "--headed", "press", ref);
 			}
-			if (cdp && (line === "back" || /^scroll (up|down)$/.test(line))) {
+			if (driver !== "desktop" && cdp && (line === "back" || /^scroll (up|down)$/.test(line))) {
 				if ((await checkFocus()).app_name !== "chromium") throw Error("Browser not focused");
 				return line === "back" ? cli(true, "back") : cli(true, "scroll", ref);
 			}
@@ -150,6 +167,7 @@ export function createComputerSession({ run, cdp, visual, pageText }: ComputerOp
 			const target = targets.get(/^\d+$/.test(ref) ? `#${ref}` : ref);
 			if (!target) throw Error("Unknown or expired reference");
 			const { web, id, role } = target;
+			if (driver !== "computer" && web !== (driver === "browser")) throw Error("Wrong driver");
 			await checkFocus();
 			if (web && op === "hover" && !words.length) return cli(true, "hover", id);
 			if (web && op === "select" && words.length && !words[0].startsWith("-"))
@@ -164,6 +182,13 @@ export function createComputerSession({ run, cdp, visual, pageText }: ComputerOp
 		busy = true;
 		try {
 			let failure = "";
+			const current = revision?.();
+			if (current !== seen) {
+				seen = current;
+				previous = "";
+				focused = undefined;
+				return `Control changed. Actions held. ${await observe()}`;
+			}
 			if (filter || (batch.length === 1 && batch[0] === "observe")) return await observe();
 			for (const [i, line] of batch.entries()) {
 				try {
@@ -188,25 +213,36 @@ export function createComputerSession({ run, cdp, visual, pageText }: ComputerOp
 			busy = false;
 		}
 	}
-	const tool = defineTool({
-		name: "computer",
-		description: [
-			description,
-			cdp && "In Chromium also use back, hover REF, scroll up, scroll down or select REF LABEL.",
-			visual === true &&
-				'For inaccessible UI only, request ["screenshot"] after observing. Use ["pixel x,y"] once on the very next call, relative to the PNG. Never capture private content.',
-		]
-			.filter(Boolean)
-			.join(" "),
-		callers: ["model"],
-		executionMode: "sequential",
-		replay: "unsafe",
-		parameters: obj({ actions: arr(str(), { maxItems: 4 }) }),
-		async execute(args, _api, context) {
-			if (visual === true && args.actions.length === 1 && args.actions[0] === "screenshot")
-				return { output: [{ type: "image", mimeType: "image/png", data: await capture(context.abortSignal) }] };
-			return { output: [{ type: "text", text: await actions(args.actions, context.abortSignal) }] };
-		},
-	});
-	return { tool, actions };
+	function driver(name: string, scope = "") {
+		return defineTool({
+			name,
+			description: [
+				scope,
+				name === "browser" && open && "Use open URL to navigate.",
+				name === "desktop" && options.launch && "Use launch NAME for approved applications.",
+				description,
+				cdp &&
+					name !== "desktop" &&
+					"In Chromium also use back, hover REF, scroll up, scroll down or select REF LABEL.",
+				visual === true &&
+					'For inaccessible UI only, request ["screenshot"] after observing. Use ["pixel x,y"] once on the very next call, relative to the PNG. Never capture private content.',
+			]
+				.filter(Boolean)
+				.join(" "),
+			callers: name === "computer" ? ["model"] : ["model", "tools"],
+			executionMode: "sequential",
+			replay: "unsafe",
+			parameters: obj({ actions: arr(str(), { maxItems: 4 }) }),
+			async execute(args, _api, context) {
+				if (visual && seen === revision?.() && args.actions.length === 1 && args.actions[0] === "screenshot")
+					return { output: [{ type: "image", mimeType: "image/png", data: await capture(context.abortSignal) }] };
+				return { output: [{ type: "text", text: await actions(args.actions, context.abortSignal, name) }] };
+			},
+		});
+	}
+	return {
+		tool: driver("computer"),
+		tools: [driver("desktop", "Native dialogs."), driver("browser", "Visible Chromium.")],
+		actions,
+	};
 }

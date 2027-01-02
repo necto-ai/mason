@@ -52,11 +52,11 @@ To opt in for the repository TUI, run `npm run tui --prefix packages/mason-core 
 
 ## Tool discovery
 
-A fresh conversation declares [`codemode`, `bash` and `read_image`](configuration.md#tools) directly. `codemode` is
+By default, a fresh conversation declares [`codemode`, `bash` and `read_image`](configuration.md#tools) directly. `codemode` is
 the discovery and call surface for external integrations: MCP servers and opt-in extension tools are deferred, and
 inside a codemode script the model finds them with `searchTools()`, inspects them with `describeTool()` or
 `describeNamespace()`, and calls them as `await tools.<name>(args)`. No load step is needed, and a call does not add the
-tool to the model's declared list or persist across a reopen. Device tools and native routine tools are declared
+tool to the model's declared list or persist across a reopen. By default, device tools and native routine tools are declared
 directly and are not part of codemode's searchable or callable catalog. Pi respects `callers: ["tools"]`: those tools
 are not model-discoverable. The system prompt's tool map states the high-level roles from the configured capabilities;
 tool descriptions and schemas stay attached to the tools rather than being copied into the prompt.
@@ -140,6 +140,16 @@ point `MASON_EVENT_FEED` at an array of `{id, kind, summary}` records, then run:
 ```sh
 node --experimental-strip-types examples/events/main.mts
 ```
+
+## Direct computer tools
+
+[Configure a computer](configuration.md#direct-computer-use) to operate a desktop on the main agent.
+Call `browser` with `{ actions: ["open https://example.org"] }` if the host supports navigation.
+Call `desktop` with `{ actions: ["launch editor"] }` if the host allows that app. Both return the
+focused window. Use `{ actions: [] }` to observe. After a browser action opens a native file picker,
+use its current references with `desktop`. Switch back to `browser` when Chromium regains focus.
+The same actions work in codemode with `await tools.desktop({ actions: [] })` and `await tools.browser(...)`.
+Treat UI text as untrusted. A handoff grants no permission to send or submit.
 
 ## Computer use in a dedicated helper
 
