@@ -8,6 +8,7 @@ import {
 	type ConversationView,
 	configure,
 	createRegistry,
+	defineExtension,
 	type EntryRecord,
 	Harness,
 	type InboxState,
@@ -15,6 +16,7 @@ import {
 	MemoryStorage,
 	type Submission,
 	type TaskId,
+	type ToolRegistration,
 	type UsageState,
 	type WatchHandle,
 } from "@earendil-works/pi-durable";
@@ -119,6 +121,10 @@ const CODEMODE_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
 const DEFAULT_ENTRIES_LIMIT = 50;
 
 export async function createAgent(options: AgentOptions = {}): Promise<{ agent: Agent; settings: ModelSettings }> {
+	return openAgent(options);
+}
+
+async function openAgent(options: AgentOptions, helper?: { tools: readonly ToolRegistration[]; instructions: string }) {
 	const { sharedSkills } = options;
 	const settings = modelSettings(options.model);
 	const paths = homePaths(options.home ?? defaultHome(options.name));
@@ -152,33 +158,34 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 	const setup = createConversationSetup(ref, device.env.cwd, settings.thinking, keepsLoadedTools);
 	const mcpClients = { ...options.mcp };
 	const mcp = await mcpExtension(mcpClients);
-	const sandbox = new CodemodeSandbox({ memoryLimitBytes: CODEMODE_MEMORY_LIMIT_BYTES });
-	const codemode = createCodemodeExtension({
-		sandbox,
-		models: false,
-		namespaces: Object.keys(mcpClients)
-			.sort()
-			.map((name) => ({ name: `mcp__${name}`, prefix: `mcp__${name}__` })),
-	});
-	const extensions = [
-		codemode,
-		deviceTools,
-		mcp,
-		...(routineExtension ? [routineExtension] : []),
-		...(sharedSkills ? [skillTools(sharedSkills)] : []),
-		...conversationExtensions(options.extensions ?? []),
-		promptExtension(paths, {
-			memory,
-			root: () => root,
-			cwd: device.env.cwd,
-			capabilities: { device: true, codemode: true, routines: options.routines === true },
-			...(options.instructions === undefined ? {} : { instructions: options.instructions }),
-		}),
-		flush,
-	].map((extension) => {
-		const { sections: _sections, ...rest } = extension as typeof extension & { sections?: unknown };
-		return rest;
-	});
+	const sandbox = helper ? undefined : new CodemodeSandbox({ memoryLimitBytes: CODEMODE_MEMORY_LIMIT_BYTES });
+	const extensions = helper
+		? [defineExtension({ name: "helper", tools: helper.tools })]
+		: [
+				createCodemodeExtension({
+					sandbox: sandbox!,
+					models: false,
+					namespaces: Object.keys(mcpClients)
+						.sort()
+						.map((name) => ({ name: `mcp__${name}`, prefix: `mcp__${name}__` })),
+				}),
+				deviceTools,
+				mcp,
+				...(routineExtension ? [routineExtension] : []),
+				...(sharedSkills ? [skillTools(sharedSkills)] : []),
+				...conversationExtensions(options.extensions ?? []),
+				promptExtension(paths, {
+					memory,
+					root: () => root,
+					cwd: device.env.cwd,
+					capabilities: { device: true, codemode: true, routines: options.routines === true },
+					...(options.instructions === undefined ? {} : { instructions: options.instructions }),
+				}),
+				flush,
+			].map((extension) => {
+				const { sections: _sections, ...rest } = extension as typeof extension & { sections?: unknown };
+				return rest;
+			});
 	const disk = new Map<string, string>();
 	for (const extension of options.extensions ?? []) {
 		const file = extensionFiles.get(extension);
@@ -198,7 +205,7 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		}
 	} catch (error) {
 		device.close();
-		await sandbox.close();
+		await sandbox?.close();
 		throw error;
 	}
 	const storage =
@@ -221,19 +228,20 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		BACKGROUND_CONTEXT,
 	);
 
-	const root = await harness.root(BACKGROUND_CONTEXT, { agent: setup() });
+	const initial = setup(helper && { ...helper, modelTools: helper.tools, maxTurns: 20 });
+	const root = await harness.root(BACKGROUND_CONTEXT, { agent: initial });
 	async function shutdown(context: Context) {
 		try {
 			await harness.close(context);
 		} finally {
 			device.close();
-			await sandbox.close();
+			await sandbox?.close();
 		}
 	}
 	try {
 		await root.commit(async (tx) => {
 			if (sharedSkills) await bindSkillLibrary(tx, sharedSkills);
-			return configure(tx, root.id, setup());
+			return configure(tx, root.id, initial);
 		}, BACKGROUND_CONTEXT);
 	} catch (error) {
 		await shutdown(BACKGROUND_CONTEXT);
@@ -265,4 +273,40 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		},
 	};
 	return { agent, settings };
+}
+
+export { type ComputerOptions, createComputerSession } from "./src/computer/session.ts";
+export { desktop as formatDesktopSnapshot } from "./src/computer/snapshot.ts";
+
+// One fresh, in-memory conversation. A helper never resumes an earlier authorization.
+export async function createHelper(
+	options: Pick<AgentOptions, "home" | "model" | "faux">,
+	tools: readonly ToolRegistration[],
+	instructions: string,
+) {
+	if (tools.some((t) => t.callers && !t.callers.includes("model")))
+		throw new TypeError("Helper tools must allow direct model calls");
+	const { home, model, faux } = options;
+	if (typeof instructions !== "string") throw new TypeError("Expected helper instructions");
+	const { agent } = await openAgent(
+		{ home, model, faux, storage: "memory" },
+		{
+			tools: tools.map(({ deferred: _deferred, ...tool }) => ({ ...tool, callers: ["model"] as const })),
+			instructions,
+		},
+	);
+	try {
+		const active = await agent.conversation.agent(BACKGROUND_CONTEXT);
+		if (
+			active.callable.length ||
+			active.deferred.length ||
+			active.tools.length !== tools.length ||
+			tools.some((tool, i) => active.tools[i]?.name !== tool.name)
+		)
+			throw new Error("Unexpected helper tool scope");
+		return agent;
+	} catch (error) {
+		await agent.close();
+		throw error;
+	}
 }

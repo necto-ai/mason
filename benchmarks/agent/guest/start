@@ -1,0 +1,21 @@
+#!/bin/bash
+set -eu
+dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
+Xvfb :99 -screen 0 1280x900x24 -nolisten tcp &
+until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .05; done
+openbox &
+dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus org.a11y.Bus.GetAddress
+dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties.Set string:org.a11y.Status string:IsEnabled variant:boolean:true
+if test -n "${SITE:-}"; then
+    python3 -m http.server 8080 --bind 127.0.0.1 --directory /site &
+    app=$!
+    until python3 -c 'from socket import create_connection; create_connection(("127.0.0.1",8080))' 2>/dev/null; do sleep .05; done
+else
+    python3 /fixture/ui.py &
+    app=$!
+    until test -f /tmp/ready; do sleep .05; done
+fi
+chromium --no-sandbox --disable-dev-shm-usage --no-first-run --disable-background-networking \
+ --user-data-dir=/tmp/profile --disable-gpu --disable-features=Translate --force-renderer-accessibility \
+ --remote-debugging-port=9222 --app=http://127.0.0.1:8080 --window-size=980,760 || true
+wait "$app"

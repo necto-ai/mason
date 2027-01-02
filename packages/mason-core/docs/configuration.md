@@ -381,3 +381,19 @@ The [offline dream example](../../../examples/dream/main.mts) installs
 Keep credentials out of `settings.json`. For example, set a catalog entry's `apiKey` to `"$PROVIDER_API_KEY"`
 and provide that environment variable outside the repository. Don't commit credentials, homes, or transcripts.
 Live providers receive conversation content.
+
+## Dedicated desktop
+
+The [computer example](extensions-and-tools.md#computer-use-in-a-dedicated-helper) takes a private Podman container
+name and a task. Set `MASON_HOME` to an isolated helper home configured for the chosen model. The helper uses
+the model and home paths. Settings for the ordinary agent's SSH device, extensions and prompt have no effect here.
+It initializes the home and model catalog on disk and keeps the helper conversation in memory.
+
+Two opt-ins apply to this example only. Leave both unset for the standard accessibility view.
+
+- `MASON_VISUAL=1` lets an image-capable model request an unredacted screenshot of the focused guest window.
+- `MASON_PAGE_TEXT=1` includes a text extraction from the public page on Chromium's dedicated CDP port 9222.
+  Use only on pages approved for model access. The reader runs fixed code in the page to include titles and icon
+  labels. It can expose text beyond the visible viewport.
+
+Set neither option on a private account. The host must provide a fresh profile and enforce permissions outside the helper.

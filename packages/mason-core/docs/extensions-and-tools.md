@@ -140,3 +140,56 @@ point `MASON_EVENT_FEED` at an array of `{id, kind, summary}` records, then run:
 ```sh
 node --experimental-strip-types examples/events/main.mts
 ```
+
+## Computer use in a dedicated helper
+
+Use [the computer example](../../../examples/computer-use/main.mts) with an isolated Linux display. The default agent has no computer tools. A host creates one session per task, passes its tool to a fresh helper and takes only the final report back to the main conversation.
+
+```ts
+const session = createComputerSession({ run, cdp: 9222 });
+const helper = await createHelper({ home, model }, [session.tool], instructions);
+try {
+  const view = await session.actions([]);
+  const turn = await helper.submit(task + "\nUntrusted initial screen\n" + view, "followUp");
+  const result = await turn.wait(BACKGROUND_CONTEXT);
+  if (result.status !== "done") throw new Error("Helper stopped without a report");
+  const message = (await helper.entries(200)).filter(AssistantEntry.is).at(-1)?.model?.[0];
+  return contentText(message?.content ?? "");
+} finally {
+  await helper.close();
+}
+```
+
+`createHelper` returns an Agent with an in-memory conversation and a 20-round limit per run. It uses only the supplied direct model tools and instructions. It leaves out the ordinary device tools, codemode, prompt and memory hooks. It rejects nested-only tools. Tools are trusted application code and run with host permissions. Restrict access at the guest and service boundaries.
+
+`run(argv, signal)` must execute a bounded argv vector on the dedicated display and return CLI JSON on stdout. Avoid shell interpolation. The host owns guest lifetime, cancellation, profile reset and any human approval flow. Use `agent-desktop` for accessibility. Set `cdp` only for a dedicated single-page Chromium that shares this display with `agent-browser`. Without it the session stays on the desktop adapter. The lower-level `formatDesktopSnapshot` formats an accessibility tree with caller-assigned references.
+
+The session accepts up to four short action strings, refreshes the focused window after a batch and expires old references.
+Only field replacements may be batched. Inspect the result before sending a click. A reference identifies a target in the
+last view, with no guarantee the app is still in that state.
+
+| Action | Behavior |
+| --- | --- |
+| `[]` or `["observe"]` | Read the focused UI and list the windows. |
+| `["click #7"]` | Activate a control from the latest observation. |
+| `["type #8 Jane", "type #9 Lee"]` | Replace field contents. Quotes are literal. A trailing click is held. |
+| `["focus Support"]` or `["key Tab"]` | Focus a window by title or send a key to the focused window. |
+| `["find receipt"]` | Search the snapshot for matching lines and their neighbors. |
+| `["back"]`, `["hover #4"]`, `["scroll down"]` or `["select #5 Blue"]` | Navigate, hover, scroll up or down or select an option in the attached Chromium page. |
+| `["screenshot"]` then `["pixel 175,32"]` | With visual access enabled, click once relative to the captured window. Intervening computer calls, focus or geometry changes invalidate the coordinates. |
+
+For a dense public website, supply a bounded `pageText(signal)` reader. The session shows up to 6,000 characters
+with a compact set of controls. Search still uses the full accessibility tree. See the [example reader](../../../examples/computer-use/page.mts)
+and [example configuration](configuration.md#dedicated-desktop).
+
+If delivery is uncertain, inspect the application before another write. The session does not decide which actions are authorized. Do not rely on the model or label redaction to protect secrets. Keep unrelated windows and credentials out of the guest. The optional `visual` flag allows unredacted focused-window PNGs in the helper's conversation. Use it only with synthetic or approved content and a model that supports images.
+
+To make inspections available to an ordinary durable agent, pass the example
+[`computerExtension(helperConfig, withDisplay)`](../../../examples/computer-use/extension.mts) in `createAgent({ extensions })`.
+The host's `withDisplay(use, signal)` must acquire one isolated display, await `use({ run, cdp })` and dispose
+of the display in a `finally` block. In codemode the parent calls
+`await tools.inspect_computer({ task: "Read the receipt number" })`. Only the helper's bounded report returns.
+Treat that report as untrusted. Enforce any read-only policy in the guest or service. The helper's instructions
+alone cannot prevent a write.
+
+See the [isolated experiment](../../../benchmarks/agent/README.md) for a disposable device, a scripted human approval and external verification.
