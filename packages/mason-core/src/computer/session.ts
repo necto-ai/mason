@@ -1,0 +1,176 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { defineTool } from "@earendil-works/pi-durable";
+import { arr, obj, str } from "@earendil-works/pi-schema";
+import { browser, desktop, redact, type Target } from "./snapshot.ts";
+
+export interface ComputerOptions {
+	/** Execute an argv vector on one isolated display. Bound time and output at the transport. */
+	readonly run: (argv: readonly string[], signal?: AbortSignal) => Promise<string>;
+	/** Attach agent-browser only to the same visible, single-page Chromium. */
+	readonly cdp?: number;
+	/** Allow the model to request unredacted PNGs of the focused guest window. */
+	readonly visual?: boolean;
+}
+
+const description =
+	"Control a dedicated Linux desktop. actions is an array of 0-4 strings. [] observes. Use click REF, type REF TEXT, focus TITLE (e.g. focus Browser), key KEY or find TEXT. Refs like #4 expire after each call. Batch typing followed by one click only. Use separate calls for clicks. Inspect new state before further actions. Each call returns focused UI and window titles.";
+type Bounds = { x: number; y: number; width: number; height: number };
+type Window = { bounds?: Bounds; id?: string; title: string; app_name: string; is_focused: boolean };
+
+export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
+	if (cdp !== undefined && (!Number.isInteger(cdp) || cdp < 1 || cdp > 65535))
+		throw new RangeError("Invalid CDP port");
+	let serial = 0;
+	let busy = false;
+	let focused: string | undefined;
+	let frame: Bounds | undefined;
+	async function capture(signal?: AbortSignal) {
+		if (busy || !focused) throw Error("Observe a focused window first");
+		busy = true;
+		frame = undefined;
+		targets.clear();
+		try {
+			signal?.throwIfAborted();
+			const list = JSON.parse(await run(["agent-desktop", "list-windows"], signal));
+			const active: Window | undefined = list.data?.find((w: Window) => w.is_focused);
+			if (active?.id !== focused || !active?.bounds) throw Error();
+			const png = JSON.parse(await run(["agent-desktop", "screenshot", "--window-id", focused], signal)).data;
+			if (
+				png?.format !== "png" ||
+				png.scale_factor !== 1 ||
+				png.width !== active.bounds.width ||
+				png.height !== active.bounds.height ||
+				typeof png.data !== "string" ||
+				png.data.length > 2_000_000
+			)
+				throw Error();
+			signal?.throwIfAborted();
+			frame = active.bounds;
+			return png.data as string;
+		} catch {
+			signal?.throwIfAborted();
+			throw Error("Window capture unavailable. Observe again.");
+		} finally {
+			busy = false;
+		}
+	}
+	const targets = new Map<string, Target>();
+	const register = (target: Target) => {
+		const key = `#${++serial}`;
+		targets.set(key, target);
+		return key;
+	};
+
+	async function actions(batch: readonly string[], signal?: AbortSignal) {
+		if (busy) return "Wait for the previous call";
+		if (!Array.isArray(batch) || batch.length > 4 || batch.some((a) => typeof a !== "string" || a.length > 1000))
+			return "Expected up to four short actions";
+
+		async function cli(web: boolean, ...args: string[]) {
+			signal?.throwIfAborted();
+			const prefix = web ? ["agent-browser", "--cdp", String(cdp), "--json"] : ["agent-desktop"];
+			const result = JSON.parse(await run([...prefix, ...args], signal));
+			if (!(web ? result.success : result.ok)) throw Error("UI action failed");
+			return result.data;
+		}
+		const lastFrame = frame;
+		frame = undefined;
+		const filter = batch.length === 1 && batch[0].startsWith("find ") ? batch[0].slice(5) : "";
+		async function observe() {
+			targets.clear();
+			const windows: Window[] = await cli(false, "list-windows");
+			const active = windows.find((w) => w.is_focused);
+			focused = active?.id;
+			const titles = windows
+				.map((w) => (w.is_focused ? "Focused: " : "Other: ") + redact(w.title))
+				.join(" | ")
+				.slice(0, 400);
+			const view =
+				cdp && active?.app_name === "chromium"
+					? browser(await cli(true, "snapshot"), register, filter)
+					: desktop((await cli(false, "snapshot", "--max-depth", "30")).tree, register, filter);
+			return `${titles}\n${view}`;
+		}
+		async function checkFocus() {
+			const windows: Window[] = await cli(false, "list-windows");
+			const current = windows.find((w) => w.is_focused);
+			if (!focused || !current || current.id !== focused) throw Error("Focus changed");
+			return current;
+		}
+		async function act(line: string) {
+			const [op, ref, ...words] = line.split(" ");
+			if (op === "focus" && ref && !ref.startsWith("-")) return cli(false, "focus-window", "--title", line.slice(6));
+			if (op === "key" && ref && /^[a-z0-9][a-z0-9+_-]*$/i.test(ref)) {
+				await checkFocus();
+				return cli(false, "--headed", "press", ref);
+			}
+			if (op === "pixel" && lastFrame && batch.length === 1 && /^\d+,\d+$/.test(ref)) {
+				const { x, y, width, height } = lastFrame;
+				const [dx, dy] = ref.split(",").map(Number);
+				const { bounds } = await checkFocus();
+				if (
+					!bounds ||
+					bounds.x !== x ||
+					bounds.y !== y ||
+					bounds.width !== width ||
+					bounds.height !== height ||
+					dx >= width ||
+					dy >= height
+				)
+					throw Error("Invalid or stale coordinates");
+				return cli(false, "--headed", "mouse-click", "--xy", `${x + dx},${y + dy}`);
+			}
+			const target = targets.get(ref);
+			if (!target) throw Error("Unknown or expired reference");
+			const { web, id, role } = target;
+			if (focused) await checkFocus();
+			if (op === "type" && words.length && !words[0].startsWith("-"))
+				return cli(web, web ? "fill" : "type", id, words.join(" "));
+			// AT-SPI's default cell action can activate the old selection in GTK.
+			if (op === "click" && !words.length)
+				return cli(web, ...(!web && role === "cell" ? ["--headed"] : []), "click", id);
+			throw Error("Unknown action");
+		}
+		busy = true;
+		try {
+			let failure = "";
+			if (filter) return await observe();
+			for (const [i, line] of batch.entries()) {
+				try {
+					if (i < batch.length - 1 && !line.startsWith("type "))
+						throw Error("Only typing may precede another action");
+					await act(line);
+				} catch {
+					failure = `Stopped at action ${i + 1}. Recheck state and references. Do not retry unverified writes.\n`;
+					break;
+				}
+			}
+			if (batch.length) await delay(220, undefined, { signal });
+			return failure + (await observe());
+		} catch {
+			targets.clear();
+			signal?.throwIfAborted();
+			return "Observation unavailable. Inspect again before acting. Delivery unknown.";
+		} finally {
+			busy = false;
+		}
+	}
+	const tool = defineTool({
+		name: "computer",
+		description:
+			visual === true
+				? description +
+					' For inaccessible UI only, request ["screenshot"] after observing. Use ["pixel x,y"] once on the very next call, relative to the PNG. Never capture private content.'
+				: description,
+		callers: ["model"],
+		executionMode: "sequential",
+		replay: "unsafe",
+		parameters: obj({ actions: arr(str(), { maxItems: 4 }) }),
+		async execute(args, _api, context) {
+			if (visual === true && args.actions.length === 1 && args.actions[0] === "screenshot")
+				return { output: [{ type: "image", mimeType: "image/png", data: await capture(context.abortSignal) }] };
+			return { output: [{ type: "text", text: await actions(args.actions, context.abortSignal) }] };
+		},
+	});
+	return { tool, actions };
+}

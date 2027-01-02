@@ -8,6 +8,7 @@ import {
 	type ConversationView,
 	configure,
 	createRegistry,
+	defineExtension,
 	type EntryRecord,
 	Harness,
 	type InboxState,
@@ -15,6 +16,7 @@ import {
 	MemoryStorage,
 	type Submission,
 	type TaskId,
+	type ToolRegistration,
 	type UsageState,
 	type WatchHandle,
 } from "@earendil-works/pi-durable";
@@ -265,4 +267,43 @@ export async function createAgent(options: AgentOptions = {}): Promise<{ agent: 
 		},
 	};
 	return { agent, settings };
+}
+
+export { desktop as formatDesktopSnapshot } from "./src/computer/snapshot.ts";
+export { type ComputerOptions, createComputerSession } from "./src/computer/session.ts";
+
+// One fresh, in-memory conversation. A helper never resumes an earlier authorization.
+export async function createHelper(
+	options: Pick<AgentOptions, "home" | "model" | "faux">,
+	tools: readonly ToolRegistration[],
+	instructions: string,
+) {
+	const extension = defineExtension({
+		name: "helper",
+		tools: tools.map((tool) => ({ ...tool, callers: ["model"] as const })),
+	});
+	if (tools.some((t) => t.callers && !t.callers.includes("model")))
+		throw new TypeError("Helper tools must allow direct model calls");
+	const { home, model, faux } = options;
+	if (typeof instructions !== "string") throw new TypeError("Expected helper instructions");
+	const { agent } = await createAgent({ home, model, faux, storage: "memory", extensions: [extension] });
+	try {
+		await agent.conversation.commit(
+			(tx) =>
+				configure(tx, agent.id, { extensions: [extension], tools, modelTools: tools, instructions, maxTurns: 20 }),
+			BACKGROUND_CONTEXT,
+		);
+		const active = await agent.conversation.agent(BACKGROUND_CONTEXT);
+		if (
+			active.callable.length ||
+			active.deferred.length ||
+			active.tools.length !== tools.length ||
+			tools.some((tool, i) => active.tools[i]?.name !== tool.name)
+		)
+			throw new Error("Unexpected helper tool scope");
+		return agent;
+	} catch (error) {
+		await agent.close();
+		throw error;
+	}
 }

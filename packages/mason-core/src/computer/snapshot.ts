@@ -1,0 +1,78 @@
+export type Node = {
+	role: string;
+	name?: string;
+	value?: string;
+	ref_id?: string;
+	states?: string[];
+	children?: Node[];
+};
+
+export type Target = { id: string; web: boolean; role: string };
+// Only synthetic or explicitly approved screens belong in this session.
+// Suppress whole lines rather than guessing where a sensitive value ends.
+export function redact(text: string) {
+	return text
+		.split("\n")
+		.map((line) =>
+			/password|passcode|secret|one[- ]time code|\botp\b|card number|\bcvv\b|authorization:|bearer |api[_ -]?key/i.test(
+				line,
+			)
+				? "[sensitive field omitted]"
+				: line,
+		)
+		.join("\n");
+}
+
+export type Register = (target: Target) => string;
+
+function findPage(root: Node): Node | undefined {
+	if (root.role === "webarea") return root;
+	for (const child of root.children ?? []) {
+		const page = findPage(child);
+		if (page) return page;
+	}
+}
+
+// Omit browser chrome, hidden widgets and password values. Keep labels and state.
+export function desktop(root: Node, register: Register, filter = "") {
+	const lines: string[] = [];
+	function visit(node: Node) {
+		const { role, name, ref_id: id, states = [] } = node;
+		if (states.includes("hidden")) return;
+		if (!states.includes("offscreen") && (name || id) && role !== "group") {
+			const ref = id ? register({ id, role, web: false }) : "";
+			const value = /password|protected/i.test([role, ...states].join(" ")) ? "" : node.value;
+			lines.push([ref, role, name, value, ...states].filter(Boolean).join(" ").slice(0, 400));
+		}
+		for (const child of node.children ?? []) visit(child);
+	}
+	visit(findPage(root) ?? root);
+	return limit(lines.join("\n"), filter);
+}
+
+function limit(text: string, filter: string) {
+	const clean = redact(text);
+	const lines = clean.split("\n");
+	const query = filter.toLowerCase();
+	const found = query
+		? lines
+				.filter((_line, i) => lines.slice(Math.max(0, i - 1), i + 2).some((l) => l.toLowerCase().includes(query)))
+				.join("\n")
+		: clean;
+	if (!found) return "No matching elements";
+	return found.length > 4000 ? `${found.slice(0, 3950)}\n[truncated, use find TEXT]` : found;
+}
+
+export function browser(
+	data: { snapshot: string; refs?: Record<string, { role: string }> },
+	register: Register,
+	filter = "",
+) {
+	const ids = new Map<string, string>();
+	for (const [id, info] of Object.entries(data.refs ?? {}))
+		ids.set(id, register({ id: `@${id}`, role: info.role, web: true }));
+	return limit(
+		data.snapshot.replace(/\[ref=(e\d+)\]/g, (_, id) => ids.get(id) ?? ""),
+		filter,
+	);
+}

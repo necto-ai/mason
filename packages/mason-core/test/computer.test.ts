@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { createComputerSession, createHelper, ToolResultEntry } from "../index.ts";
+
+const response = (data: unknown) => JSON.stringify({ ok: true, data });
+const windows = response([{ title: "Shop", is_focused: true, app_name: "chromium" }]);
+const native = response({
+	tree: {
+		role: "window",
+		name: "Support",
+		children: [
+			{ role: "cell", ref_id: "@s:e2", name: "Invoice" },
+			{ role: "button", ref_id: "@s:e3", name: "Hidden", states: ["hidden"] },
+			{ role: "textfield", ref_id: "@s:e4", value: "private", states: ["protected"] },
+		],
+	},
+});
+test("public helper offers only direct tools and follows Chromium into a native window", async () => {
+	const home = await mkdtemp(join(tmpdir(), "computer-"));
+	const requests: string[][] = [];
+	const answers = [
+		windows,
+		JSON.stringify({ success: true, data: { snapshot: "button Open [ref=e7]", refs: { e7: { role: "button" } } } }),
+		JSON.stringify({ success: true }),
+		response([{ title: "Support", is_focused: true, app_name: "gtk" }]),
+		native,
+	];
+	const session = createComputerSession({
+		cdp: 9222,
+		async run(args) {
+			requests.push([...args]);
+			return answers.shift()!;
+		},
+	});
+	const agent = await createHelper(
+		{
+			home,
+			faux: [
+				{ call: "computer", arguments: { actions: [] } },
+				{ call: "computer", arguments: { actions: ["click #1"] } },
+				"Opened",
+			],
+		},
+		[session.tool],
+		"Inspect the screen.",
+	);
+	try {
+		const state = await agent.conversation.agent(ctx);
+		assert.deepEqual(
+			state.tools.map((t) => t.name),
+			["computer"],
+		);
+		assert.deepEqual(state.callable, []);
+		assert.deepEqual(state.deferred, []);
+		assert.ok(state.instructions?.endsWith("Inspect the screen."));
+		const sub = await agent.submit("Inspect", "followUp");
+		assert.equal((await sub.wait(ctx)).status, "done");
+		const results = JSON.stringify((await agent.entries()).filter(ToolResultEntry.is));
+		assert.match(results, /Invoice/);
+		assert.doesNotMatch(results, /private|Hidden/);
+		assert.deepEqual(requests[2], ["agent-browser", "--cdp", "9222", "--json", "click", "@e7"]);
+		assert.equal(requests[4][0], "agent-desktop");
+	} finally {
+		await agent.close();
+		await rm(home, { recursive: true, force: true });
+	}
+});
+test("reject nested-only tools and invalid CDP ports", async () => {
+	const { tool } = createComputerSession({ run: async () => "" });
+	await assert.rejects(createHelper({ faux: true }, [{ ...tool, callers: ["tools"] }], "test"), /direct model/);
+	assert.throws(() => createComputerSession({ run: async () => "", cdp: 0 }), RangeError);
+});
+test("expired refs, cancellation, bounded batches, GTK selection and no automatic retry after uncertain delivery", async () => {
+	const writes: string[][] = [];
+	const { actions } = createComputerSession({
+		async run(argv) {
+			if (argv.includes("list-windows")) return windows;
+			if (argv.includes("snapshot")) return native;
+			writes.push([...argv]);
+			throw Error("transport private diagnostic");
+		},
+	});
+	await actions([]);
+	await actions([]);
+	assert.match(await actions(["click #1"]), /Stopped/);
+	assert.equal(writes.length, 0);
+	assert.match(await actions(Array(5).fill("click #5")), /four/);
+	const ctrl = new AbortController();
+	ctrl.abort();
+	await assert.rejects(actions(["click #5"], ctrl.signal), { name: "AbortError" });
+	assert.equal(writes.length, 0);
+	const next = await actions([]);
+	const ref = next.match(/#\d+ cell/)![0].split(" ")[0];
+	const result = await actions([`click ${ref}`]);
+	assert.match(result, /Stopped/);
+	assert.doesNotMatch(result, /private/);
+	assert.deepEqual(writes, [["agent-desktop", "--headed", "click", "@s:e2"]]);
+});
+
+test("focus changes invalidate clicks, titles and credential lines stay out of observations", async () => {
+	const windows = (id: string) => response([{ id, title: "Secret: private", app_name: "chromium", is_focused: true }]);
+	let id = "first";
+	const calls: string[][] = [];
+	const { actions } = createComputerSession({
+		cdp: 9222,
+		async run(args) {
+			calls.push([...args]);
+			if (args.includes("list-windows")) return windows(id);
+			return JSON.stringify({
+				success: true,
+				data: {
+					snapshot: 'textbox "Password" value=private [ref=e1]\nbutton Continue [ref=e2]',
+					refs: { e1: { role: "textbox" }, e2: { role: "button" } },
+				},
+			});
+		},
+	});
+	assert.doesNotMatch(await actions([]), /private/);
+	id = "second";
+	assert.match(await actions(["click #2"]), /Stopped/);
+	assert.equal(
+		calls.some((args) => args.includes("click")),
+		false,
+	);
+});
+test("find reaches content outside the first bounded observation and serializes a private display", async () => {
+	const { actions } = createComputerSession({
+		cdp: 9222,
+		async run(args) {
+			if (args.includes("list-windows")) return windows;
+			return JSON.stringify({ success: true, data: { snapshot: `${"long line\n".repeat(900)}needle` } });
+		},
+	});
+	const first = actions([]);
+	assert.match(await actions([]), /Wait/);
+	const screen = await first;
+	assert.ok(screen.length < 4500);
+	assert.match(screen, /truncated/);
+	assert.match(await actions(["find needle"]), /needle/);
+});
