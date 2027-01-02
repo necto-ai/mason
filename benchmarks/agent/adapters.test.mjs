@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { json } from "node:stream/consumers";
@@ -104,6 +104,8 @@ test("the relay pins the DeepSeek request and counts both streaming and non-stre
 		bodies.push(body);
 		const usage = {
 			prompt_tokens: 12,
+			cost: 0,
+			opencode: { allowance: 0.0004, list_cost: 0.001 },
 			completion_tokens: 3,
 			...(body.stream ? { prompt_tokens_details: { cached_tokens: 7 } } : { prompt_cache_hit_tokens: 6 }),
 		};
@@ -128,10 +130,68 @@ test("the relay pins the DeepSeek request and counts both streaming and non-stre
 			assert.equal(body.stream_options?.include_usage, streaming || undefined);
 		}
 		assert.deepEqual([stats.calls, stats.metered, stats.cached, stats.input, stats.output], [2, 2, 13, 24, 6]);
+		assert.deepEqual(
+			[stats.charged, stats.chargedCalls, stats.allowance, stats.allowanceCalls, stats.list, stats.listCalls],
+			[0, 2, 0.0008, 2, 0.002, 2],
+		);
 		stats.calls = 20;
 		assert.equal((await call(false)).status, 403);
 		assert.equal(bodies.length, 2);
+		assert.equal(stats.rejected, 1);
 	} finally {
 		meter.close();
 	}
 });
+
+test(
+	"Hermes memory sessions include saved notes and only the native memory tool",
+	{
+		skip: !(process.env.HERMES_SOURCE && process.env.HERMES_PYTHON),
+	},
+	async () => {
+		const home = await mkdtemp(`${tmpdir()}/hermes-memory-check-`);
+		const bodies = [];
+		const server = createServer(async (req, res) => {
+			if (req.method !== "POST" || req.url !== "/v1/chat/completions") return res.writeHead(403).end();
+			const body = await json(req);
+			bodies.push(body);
+			const msg = { role: "assistant", content: "OK" };
+			const data = JSON.stringify({
+				id: "mock",
+				model,
+				object: body.stream ? "chat.completion.chunk" : "chat.completion",
+				choices: [{ index: 0, finish_reason: "stop", [body.stream ? "delta" : "message"]: msg }],
+				usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 },
+			});
+			res.writeHead(200, { "content-type": body.stream ? "text/event-stream" : "application/json" });
+			res.end(body.stream ? `data: ${data}\n\ndata: [DONE]\n\n` : data);
+		});
+		try {
+			await mkdir(`${home}/memories`);
+			await writeFile(`${home}/memories/USER.md`, "Firefly reference ZX-31222");
+			server.listen(0, "127.0.0.1");
+			await once(server, "listening");
+			const ask = (prompt) =>
+				hermes(
+					{ prompt, instructions: "Reply OK", memory: true, tools: [] },
+					`http://127.0.0.1:${server.address().port}/v1`,
+					home,
+					AbortSignal.timeout(30000),
+				);
+			await ask("First chat marker A-421");
+			await ask("Second chat");
+			assert.equal(bodies.length, 2);
+			assert.deepEqual(
+				bodies[1].tools.map((t) => t.function.name),
+				["memory"],
+			);
+			const messages = JSON.stringify(bodies[1].messages);
+			assert.match(messages, /ZX-31222/);
+			assert.doesNotMatch(messages, /A-421/);
+		} finally {
+			server.close();
+			server.closeAllConnections();
+			await rm(home, { recursive: true, force: true });
+		}
+	},
+);

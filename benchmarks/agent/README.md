@@ -70,3 +70,33 @@ The adapters give each runtime the same user task, deployment instructions, tool
 Active time begins after guest startup and any priming, includes initial observation, agent setup and model/tool work, and ends before grading. The first-request interval includes the initial screen for a persistent arm and a Python process start for Hermes. Mason is imported by the runner. Compare the paired ratio after the first request starts to remove this asymmetric startup. Model time includes network latency. Concurrent jobs may contend for resources. Input includes cache hits. Unmetered requests have unknown usage. Paired time comparisons require success on both sides. A higher timeout or failure rate can remove hard pairs, so read reliability alongside speed.
 
 These controlled comparisons cover the two agent loops with matched tools. They leave out unrestricted tool catalogs, persistent memory quality, live accounts, production deployment and public leaderboard scores.
+
+## Whole tasks, delegation and memory
+
+[Whole-task results](TOTALS.md) use fresh processes for both agents and count every attempt. Use the same checkout, provider, desktop image, pinned Hermes revision and environment variables described above. These commands spend provider allowance. Use unique files outside the repository.
+
+```sh
+JOBS=4 node paired.mjs "$out/paired.jsonl"
+JOBS=4 node paired.mjs "$out/confirm.jsonl" confirm
+node totals.mjs paired "$out/paired.jsonl" "$out/confirm.jsonl"
+node totals.mjs paired "$out/confirm.jsonl"
+```
+
+The first command runs seeds 1 and 2. Confirmation uses seed 3. Each seed has six desktop tasks and the six workspace tasks. The order of the four agent configurations rotates within each task. Once scheduled, a task's clock starts before creating its home, model relay and guest. It includes cold process starts, initial screen, all inference and retries, tools, handoff, final reply, child shutdown, grading and teardown. It ends after disposing of the home. A paused schedule resumes from the same file. Even a failed recorded attempt counts and is never silently replaced. Jobs may overlap, so the sum of task times is different from the elapsed duration of the entire experiment. One-time image builds, package installation and time awaiting a free job slot are outside the task.
+
+For a direct run one process receives the task and tools. For delegation the coordinator has one synchronous delegate tool. It sends the original request to a second process of the same engine, then answers the user from the returned report. Only the coordinator's answer and actual effects are graded. Each role runs the actual agent loop with supplied tools, as in the direct benchmark. This controls the delegation policy. It does not evaluate native routing, Codemode discovery, parallel swarms or the full default tool catalogs. The relay enforces one shared budget of 20 provider requests, 24 tool actions including observation and handoff, and 150 seconds before cancellation. Worker counters are a subset of the task counters. The report validates complete schedules and rejects duplicate trials.
+
+### Cross-session memory
+
+Run each synthetic history on its own **empty, disposable** Linux VM. Mason gets Bash on that device. Never point it at a workstation, a personal account or a VM with credentials. Give it Python 3, Bash, grep, OpenSSH and a writable workspace with an empty agent directory. Keep outbound networking disabled. Provide the host-side [SSH device settings](../../packages/mason-core/docs/configuration.md#ssh-execution-device) for that VM in a fresh benchmark home's service/settings.json, with an explicit identity file, known-hosts file and host key alias.
+
+```sh
+# Repeat for seeds 1 through 6, using a fresh guest and output file each time.
+seed=1
+BENCH_GUEST_HOME="$out/guest-$seed" node memory.mjs "$out/mem-$seed.jsonl" ./ssh-memory.mjs "$seed" "$seed"
+node totals.mjs memory "$out"/mem-*.jsonl
+```
+
+The included adapter attaches to an existing disposable guest. Its clock includes connection and audit but excludes external provisioning. To include VM lifecycle as in the reported run, pass a trusted module exporting `async function device(run)`. It must allocate a fresh guest, await `run(sshOptions, hasNote)` once and destroy it in a finally block. The async function `hasNote(id)` checks for the exact synthetic ID in the device's agent files and returns a boolean. The host owns the expected answers. The benchmark only records counters and checks. With this adapter a seed range can run sequentially.
+
+Each seed starts both histories together, one fresh process per message. Mason uses its ordinary agent with transient conversation storage and persistent SSH device memory. Hermes uses its native memory tool and prompt, a fresh home per turn, and only its memory directory shared between turns. At the pinned revision skip_memory disables external providers while the named memory toolset still loads the [built-in store](https://github.com/NousResearch/hermes-agent/blob/a34e26f9481f42ca6a55c7d1e6eb214fd734d508/agent/agent_init.py#L1109-L1145). Neither side receives earlier chat messages or a separate background review. Each session has a 90-second deadline and 20 provider requests. Time and tokens include all 21 sessions per user, including teaching and unrelated work. Ten lookups are scored by exact trimmed answer. Never infer deletion solely from a reply. The audit checks the literal printer ID after writing, deleting and asking again.

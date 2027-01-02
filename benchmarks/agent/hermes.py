@@ -50,6 +50,12 @@ def main() -> None:
         with open(os.path.join(hermes_home, "config.yaml"), "w", encoding="utf-8") as config:
             config.write("tools:\n  tool_search:\n    enabled: off\n")
 
+        memory = request.get("memory", False)
+        if memory:
+            if tools:
+                raise ValueError("memory-only benchmark")
+            os.symlink(os.path.join(os.getcwd(), "memories"), os.path.join(hermes_home, "memories"))
+
         from run_agent import AIAgent
         from tools.registry import registry
 
@@ -85,7 +91,7 @@ def main() -> None:
             provider="custom",
             api_mode="chat_completions",
             model=model,
-            enabled_toolsets=[TOOLSET] if tools else [],
+            enabled_toolsets=["memory"] if memory else [TOOLSET],
             max_iterations=20,
             reasoning_config={"enabled": True,"effort":"low"},
             quiet_mode=True,
@@ -93,8 +99,10 @@ def main() -> None:
             save_trajectories=False,
             skip_context_files=True,
             load_soul_identity=False,
+            # At the pinned revision this disables external providers. Explicitly
+            # enabling the memory toolset still loads the built-in MemoryStore.
             skip_memory=True,
-            skip_memory_prompt=True,
+            skip_memory_prompt=not memory,
             skip_background_review=True,
             checkpoints_enabled=False,
         )
