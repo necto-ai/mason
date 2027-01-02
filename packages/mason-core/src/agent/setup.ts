@@ -10,13 +10,8 @@ export function createConversationSetup(
 	thinkingLevel: ModelThinkingLevel,
 	keepLoadedTools: boolean,
 ): ConversationSetup {
-	const base: AgentChange = {
-		model,
-		cwd,
-		thinkingLevel,
-		...(keepLoadedTools ? {} : { modelTools: null }),
-	};
-	return (overrides = {}) => ({ ...base, ...overrides });
+	const base = { model, cwd, thinkingLevel };
+	return (overrides = {}) => ({ ...base, ...(keepLoadedTools ? {} : { modelTools: null }), ...overrides });
 }
 
 export function declaresSoleModelTool(extension: MasonExtension) {

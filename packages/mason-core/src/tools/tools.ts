@@ -3,6 +3,8 @@ import { createBashTool, createReadTool } from "@earendil-works/pi-durable/tools
 import { type McpClient, toLlmContent } from "@earendil-works/pi-mcp";
 import { obj, str } from "@earendil-works/pi-schema";
 
+import { type ComputerOptions, createComputerSession } from "../computer/session.ts";
+
 const read = createReadTool();
 const image = defineTool({
 	name: "read_image",
@@ -16,13 +18,13 @@ const image = defineTool({
 		return result;
 	},
 });
-export const deviceTools = defineExtension({
-	name: "device",
-	tools: [
-		{ ...createBashTool(), callers: ["model"] },
-		{ ...image, callers: ["model"] },
-	],
-});
+export function deviceTools(computer?: ComputerOptions) {
+	const bash = createBashTool();
+	const tools: ToolRegistration[] = computer
+		? [bash, ...createComputerSession(computer).tools]
+		: [bash, image].map((tool) => ({ ...tool, callers: ["model"] as const }));
+	return defineExtension({ name: "device", tools });
+}
 
 export type McpTools = Pick<McpClient, "listTools" | "callTool">;
 

@@ -2,36 +2,13 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-import {
-	type Conversation,
-	type ConversationId,
-	type ConversationView,
-	configure,
-	createRegistry,
-	defineExtension,
-	type EntryRecord,
-	Harness,
-	type InboxState,
-	type LiveState,
-	MemoryStorage,
-	type Submission,
-	type TaskId,
-	type ToolRegistration,
-	type UsageState,
-	type WatchHandle,
-} from "@earendil-works/pi-durable";
+import * as Pi from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { conversationExtensions, createConversationSetup, declaresSoleModelTool } from "./src/agent/setup.ts";
+import type { ComputerOptions } from "./src/computer/session.ts";
 import { defaultHome, ensureHome, home as homePaths } from "./src/config/home.ts";
-import {
-	connectModels,
-	ensureCatalog,
-	type FauxStep,
-	fauxModels,
-	type ModelSettings,
-	modelSettings,
-} from "./src/config/models.ts";
+import * as Models from "./src/config/models.ts";
 import { extensionFiles } from "./src/config/settings.ts";
 import { localDevice, type SshDeviceOptions, sshDevice } from "./src/device/device.ts";
 import { type MasonExtension, sourceName, startEvents } from "./src/proactive/events.ts";
@@ -78,10 +55,14 @@ export { serveMason } from "./src/tools/mcp.ts";
 export interface AgentOptions {
 	readonly home?: string;
 	readonly name?: string;
-	readonly model?: Partial<ModelSettings>;
+	readonly model?: Partial<Models.ModelSettings>;
 	readonly soul?: string;
-	readonly faux?: boolean | readonly FauxStep[];
+	readonly faux?: boolean | readonly Models.FauxStep[];
 	readonly ssh?: SshDeviceOptions;
+	readonly computer?: ComputerOptions & {
+		readonly cdp: number;
+		readonly guard?: <T>(action: () => Promise<T>) => Promise<T>;
+	};
 	readonly storage?: "sqlite" | "memory";
 	readonly extensions?: readonly MasonExtension[];
 
@@ -96,49 +77,58 @@ export interface AgentOptions {
 	readonly sharedSkills?: SkillAccess;
 }
 
-export type AgentView = ConversationView & {
+export type AgentView = Pi.ConversationView & {
 	readonly docs: {
-		readonly "pi.live"?: LiveState;
-		readonly "pi.inbox"?: InboxState;
-		readonly "pi.usage"?: UsageState;
+		readonly "pi.live"?: Pi.LiveState;
+		readonly "pi.inbox"?: Pi.InboxState;
+		readonly "pi.usage"?: Pi.UsageState;
 	};
 };
 
 export interface Agent {
-	readonly id: ConversationId;
-	readonly conversation: Conversation;
-	readonly harness: Harness;
-	readonly eventJournal?: Pick<Conversation, "entries">;
+	readonly id: Pi.ConversationId;
+	readonly conversation: Pi.Conversation;
+	readonly harness: Pi.Harness;
+	readonly eventJournal?: Pick<Pi.Conversation, "entries">;
 	/** Admit input without waiting: steer at the next tool or final boundary, or follow up after the run. */
-	submit(text: string, mode: "followUp" | "steer", context?: Context): Promise<Submission>;
-	entries(limit?: number, context?: Context): Promise<readonly EntryRecord[]>;
-	compact(context?: Context): Promise<TaskId>;
-	watch(context?: Context): Promise<WatchHandle<AgentView>>;
+	submit(text: string, mode: "followUp" | "steer", context?: Context): Promise<Pi.Submission>;
+	entries(limit?: number, context?: Context): Promise<readonly Pi.EntryRecord[]>;
+	compact(context?: Context): Promise<Pi.TaskId>;
+	watch(context?: Context): Promise<Pi.WatchHandle<AgentView>>;
 	close(context?: Context): Promise<void>;
 }
 
 const CODEMODE_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
 const DEFAULT_ENTRIES_LIMIT = 50;
 
-export async function createAgent(options: AgentOptions = {}): Promise<{ agent: Agent; settings: ModelSettings }> {
+export async function createAgent(
+	options: AgentOptions = {},
+): Promise<{ agent: Agent; settings: Models.ModelSettings }> {
 	return openAgent(options);
 }
 
-async function openAgent(options: AgentOptions, helper?: { tools: readonly ToolRegistration[]; instructions: string }) {
-	const { sharedSkills } = options;
-	const settings = modelSettings(options.model);
+async function openAgent(
+	options: AgentOptions,
+	helper?: { tools: readonly Pi.ToolRegistration[]; instructions: string },
+) {
+	const { sharedSkills, computer, extensions: plugins = [] } = options;
+	const guard = computer?.guard;
+	if (computer && !computer.cdp) throw new TypeError("Computer requires CDP");
+	const builtins = deviceTools(computer);
+	const settings = Models.modelSettings(options.model);
 	const paths = homePaths(options.home ?? defaultHome(options.name));
 	const device = options.ssh === undefined ? localDevice(paths.workspaceDir) : sshDevice(options.ssh);
 	const memory = deviceMemory(device.env, options.ssh ? "agent" : "..", sharedSkills, options.inbox === true);
 	await ensureHome(paths, options.soul ?? DEFAULT_SOUL, options.ssh === undefined);
-	await ensureCatalog(paths);
+	await Models.ensureCatalog(paths);
 
-	const live = options.faux === undefined || options.faux === false ? await connectModels(settings, paths) : undefined;
-	const { models, ref } = live ?? fauxModels(typeof options.faux === "object" ? options.faux : undefined);
+	const live =
+		options.faux === undefined || options.faux === false ? await Models.connectModels(settings, paths) : undefined;
+	const { models, ref } = live ?? Models.fauxModels(typeof options.faux === "object" ? options.faux : undefined);
 	const routineExtension = options.routines === true ? createRoutines(() => root, memory) : undefined;
 	const sources = [
 		...(options.inbox === true ? [inbox(device.env, memory)] : []),
-		...(options.extensions?.flatMap((extension) => extension.services ?? []) ?? []),
+		...plugins.flatMap((extension) => extension.services ?? []),
 		...(routineExtension?.services ?? []),
 	];
 	if (
@@ -149,18 +139,16 @@ async function openAgent(options: AgentOptions, helper?: { tools: readonly ToolR
 	const model = models.getModel(ref.provider, ref.modelId);
 	if (!model || !Number.isSafeInteger(model.contextWindow) || model.contextWindow <= 0)
 		throw new RangeError("The configured model must declare a positive context window");
-	const registry = createRegistry();
-	const runtime = () => ({ root, harness });
+	const registry = Pi.createRegistry();
 	if (options.instructions !== undefined && typeof options.instructions !== "string")
 		throw new TypeError("instructions must be a string");
-	const flush = compactionFlush({ memory, models, ref, runtime });
-	const keepsLoadedTools = options.extensions?.some(declaresSoleModelTool) ?? false;
+	const keepsLoadedTools = plugins.some(declaresSoleModelTool);
 	const setup = createConversationSetup(ref, device.env.cwd, settings.thinking, keepsLoadedTools);
 	const mcpClients = { ...options.mcp };
 	const mcp = await mcpExtension(mcpClients);
 	const sandbox = helper ? undefined : new CodemodeSandbox({ memoryLimitBytes: CODEMODE_MEMORY_LIMIT_BYTES });
 	const extensions = helper
-		? [defineExtension({ name: "helper", tools: helper.tools })]
+		? [Pi.defineExtension({ name: "helper", tools: helper.tools })]
 		: [
 				createCodemodeExtension({
 					sandbox: sandbox!,
@@ -169,28 +157,29 @@ async function openAgent(options: AgentOptions, helper?: { tools: readonly ToolR
 						.sort()
 						.map((name) => ({ name: `mcp__${name}`, prefix: `mcp__${name}__` })),
 				}),
-				deviceTools,
+				builtins,
 				mcp,
 				...(routineExtension ? [routineExtension] : []),
 				...(sharedSkills ? [skillTools(sharedSkills)] : []),
-				...conversationExtensions(options.extensions ?? []),
+				...conversationExtensions(plugins),
 				promptExtension(paths, {
 					memory,
 					root: () => root,
 					cwd: device.env.cwd,
-					capabilities: { device: true, codemode: true, routines: options.routines === true },
-					...(options.instructions === undefined ? {} : { instructions: options.instructions }),
+					capabilities: { computer: !!computer, routines: options.routines },
+					instructions: options.instructions,
 				}),
-				flush,
+				compactionFlush({ memory, models, ref, runtime: () => ({ root, harness }) }),
 			].map((extension) => {
 				const { sections: _sections, ...rest } = extension as typeof extension & { sections?: unknown };
-				return rest;
+				if (!guard || !rest.tools) return rest;
+				const tools: Pi.ToolRegistration[] = rest.tools.map((tool: Pi.ToolRegistration) => ({
+					...tool,
+					execute: (...args) => guard(() => tool.execute(...args)),
+				}));
+				return { ...rest, tools };
 			});
-	const disk = new Map<string, string>();
-	for (const extension of options.extensions ?? []) {
-		const file = extensionFiles.get(extension);
-		if (file !== undefined) disk.set(extension.name, file);
-	}
+	const disk = new Map(plugins.map((plugin) => [plugin.name, extensionFiles.get(plugin)]));
 	try {
 		for (const extension of extensions) {
 			const file = disk.get(extension.name);
@@ -210,10 +199,10 @@ async function openAgent(options: AgentOptions, helper?: { tools: readonly ToolR
 	}
 	const storage =
 		options.storage === "memory"
-			? new MemoryStorage()
+			? new Pi.MemoryStorage()
 			: await openNodeSqliteStorage(join(paths.dataDir, "agent.sqlite"));
 
-	const harness: Harness = await Harness.open(
+	const harness: Pi.Harness = await Pi.Harness.open(
 		storage,
 		{
 			models,
@@ -241,7 +230,7 @@ async function openAgent(options: AgentOptions, helper?: { tools: readonly ToolR
 	try {
 		await root.commit(async (tx) => {
 			if (sharedSkills) await bindSkillLibrary(tx, sharedSkills);
-			return configure(tx, root.id, initial);
+			return Pi.configure(tx, root.id, initial);
 		}, BACKGROUND_CONTEXT);
 	} catch (error) {
 		await shutdown(BACKGROUND_CONTEXT);
@@ -281,7 +270,7 @@ export { desktop as formatDesktopSnapshot } from "./src/computer/snapshot.ts";
 // One fresh, in-memory conversation. A helper never resumes an earlier authorization.
 export async function createHelper(
 	options: Pick<AgentOptions, "home" | "model" | "faux">,
-	tools: readonly ToolRegistration[],
+	tools: readonly Pi.ToolRegistration[],
 	instructions: string,
 ) {
 	if (tools.some((t) => t.callers && !t.callers.includes("model")))
