@@ -57,6 +57,11 @@ test("public helper offers only direct tools and follows Chromium into a native 
 		);
 		assert.deepEqual(state.callable, []);
 		assert.deepEqual(state.deferred, []);
+		assert.deepEqual(
+			state.extensions.map((e) => e.name),
+			["helper"],
+		);
+		assert.equal(state.maxTurns, 20);
 		assert.ok(state.instructions?.endsWith("Inspect the screen."));
 		const sub = await agent.submit("Inspect", "followUp");
 		assert.equal((await sub.wait(ctx)).status, "done");
@@ -149,7 +154,8 @@ test("do not target an unidentified window or reuse references from a rejected b
 	const writes: string[][] = [];
 	const { actions } = createComputerSession({
 		async run(argv) {
-			if (argv.includes("list-windows")) return identified ? windows : response([{ is_focused: true }]);
+			if (argv.includes("list-windows"))
+				return identified ? windows : response([{ title: "Unknown", is_focused: true }]);
 			if (argv.includes("snapshot")) return native;
 			writes.push([...argv]);
 			return response({});

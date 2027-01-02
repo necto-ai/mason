@@ -26,7 +26,7 @@ jobs:
       # Node resolves imports in the root examples and scripts from their own location.
       - run: ln -s packages/mason-core/node_modules node_modules
       - run: npm test --prefix packages/mason-core
-      - run: node --test benchmarks/agent/judge.test.mjs benchmarks/agent/work.test.mjs
+      - run: node --test benchmarks/agent/adapters.test.mjs benchmarks/agent/judge.test.mjs benchmarks/agent/work.test.mjs
       - run: npm run typecheck --prefix packages/mason-core
       - run: npm run lint --prefix packages/mason-core
       - run: npm run check --prefix packages/mason-core
