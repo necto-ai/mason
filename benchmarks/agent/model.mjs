@@ -11,6 +11,10 @@ const endpoint = "https://opencode.ai/inference/go/openai/v1/chat/completions";
 export async function meter(stats, signal) {
 	const key = JSON.parse(await readFile(`${homedir()}/.pi/agent/auth.json`, "utf8"))["opencode-go"]?.key;
 	if (!key) throw Error("Missing opencode-go credential");
+	return relay(stats, signal, key, fetch);
+}
+
+export async function relay(stats, signal, key, request) {
 	const session = randomUUID();
 	const path = `/${randomUUID()}/v1`;
 	const server = createServer(async (req, res) => {
@@ -23,7 +27,7 @@ export async function meter(stats, signal) {
 			stats.calls++;
 			const start = performance.now();
 			stats.firstRequestMs ??= Math.round(start - stats.started);
-			const response = await fetch(endpoint, {
+			const response = await request(endpoint, {
 				method: "POST",
 				signal,
 				headers: {

@@ -202,7 +202,9 @@ test("failed reads distinguish uncertain writes, and redacted or offscreen desce
 
 test("a bounded page reader includes navigation at both ends and find recovers omitted controls", async () => {
 	const refs = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`e${i + 1}`, { role: "link" }]));
-	const snapshot = Array.from({ length: 50 }, (_, i) => `- link "Item ${i + 1}" [ref=e${i + 1}]`).join("\n");
+	const snapshot = Array.from({ length: 50 }, (_, i) => `- link "Item ${i + 1}" [ref=e${i + 1}]`)
+		.join("\n")
+		.replace("Item 29", "Next ");
 	const writes: string[][] = [];
 	let reads = 0;
 	const { actions } = createComputerSession({
@@ -222,10 +224,19 @@ test("a bounded page reader includes navigation at both ends and find recovers o
 	assert.ok(screen.length < 8100);
 	assert.match(screen, /truncated/);
 	assert.match(screen, /Item 50/);
+	assert.match(screen, /Next " #29/);
 	assert.doesNotMatch(screen, /private|Item 21/);
 	await actions(["click #21"]);
 	assert.deepEqual(writes, []);
 	const found = await actions(["find Item 21"]);
 	assert.match(found, /Item 21/);
 	assert.equal(reads, 2);
+	await actions(["click 29"]);
+	assert.deepEqual(writes, []);
+	const link = (await actions(["find Next"])).match(/Next " #(\d+)/)![1];
+	await actions([`click ${link}`]);
+	assert.deepEqual(
+		writes.map((r) => r.at(-1)),
+		["@e29"],
+	);
 });

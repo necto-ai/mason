@@ -413,6 +413,10 @@ test("data-analysis accepts exact report and rejects wrong metrics or summary", 
 		const solution = dataSolution(t);
 		const report = JSON.parse(solution.filesOut["report.json"]);
 		assert.equal(await t.verify(solution.final, reader(t.files, solution.filesOut)), true);
+		assert.equal(
+			await t.verify(solution.final, reader(t.files, { "report.json": JSON.stringify({ ...report, extra: 1 }) })),
+			false,
+		);
 
 		const badTotal = { ...report, total_revenue_usd_cents: report.total_revenue_usd_cents + 1 };
 		assert.equal(
@@ -462,6 +466,10 @@ test("document-research accepts authoritative merge and rejects draft/future val
 		const solution = documentSolution(t);
 		const answer = JSON.parse(solution.filesOut["answer.json"]);
 		assert.equal(await t.verify(solution.final, reader(t.files, solution.filesOut)), true);
+		assert.equal(
+			await t.verify(solution.final, reader(t.files, { "answer.json": JSON.stringify({ ...answer, extra: 1 }) })),
+			false,
+		);
 
 		const draft = parseDoc(t.files["memos/draft-update.md"]).fields;
 		const draftThreshold = { ...answer, cfo_approval_threshold_usd: draft.cfo_approval_threshold_usd };

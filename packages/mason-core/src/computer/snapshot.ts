@@ -93,6 +93,10 @@ export function browser(
 		.split("\n")
 		.filter((l) => l.includes("#"))
 		.map((l) => l.replace(/^\s*- (?:link )?/, ""));
+	// Pagination often sits between the main list and a long footer.
+	const navigation = (line: string) =>
+		Number(/"\s*(next|previous|back|forward|older|newer|load more|continue)\b/i.test(line));
+	controls.sort((a, b) => navigation(b) - navigation(a));
 	return controls.length > 23
 		? [...controls.slice(0, 16), "[more controls, use find TEXT]", ...controls.slice(-7)].join("\n").slice(0, 1600)
 		: controls.join("\n").slice(0, 1600);

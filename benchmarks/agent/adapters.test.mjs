@@ -7,7 +7,7 @@ import { json } from "node:stream/consumers";
 import { test } from "node:test";
 import { hermes, mason } from "./agents.mjs";
 import { desktopTask, fixture } from "./desktop.mjs";
-import { model } from "./model.mjs";
+import { model, relay } from "./model.mjs";
 
 // Exercise the actual agent loops against a local provider, including a tool call and its reply.
 for (const agent of [mason, hermes]) {
@@ -95,3 +95,43 @@ for (const agent of [mason, hermes]) {
 		},
 	);
 }
+
+test("the relay pins the DeepSeek request and counts both streaming and non-streaming usage", async () => {
+	const stats = { calls: 0, metered: 0, input: 0, output: 0, cached: 0, started: performance.now(), modelMs: 0 };
+	const bodies = [];
+	const meter = await relay(stats, new AbortController().signal, "synthetic", async (_url, request) => {
+		const body = JSON.parse(request.body);
+		bodies.push(body);
+		const usage = {
+			prompt_tokens: 12,
+			completion_tokens: 3,
+			...(body.stream ? { prompt_tokens_details: { cached_tokens: 7 } } : { prompt_cache_hit_tokens: 6 }),
+		};
+		const data = JSON.stringify({ usage });
+		return new Response(body.stream ? `data: {"choices":[]}\n\ndata: ${data}\n\ndata: [DONE]\n\n` : data);
+	});
+	try {
+		const call = (stream) =>
+			fetch(`${meter.baseUrl}/chat/completions`, {
+				method: "POST",
+				body: JSON.stringify({ messages: [], stream, model: "ignored", max_tokens: 5, reasoning_effort: "high" }),
+			});
+		for (const streaming of [false, true]) {
+			const result = await call(streaming);
+			assert.equal(result.status, 200);
+			await result.text();
+			const body = bodies.at(-1);
+			assert.equal(body.model, model);
+			assert.equal(body.max_tokens, 4096);
+			assert.deepEqual(body.thinking, { type: "enabled" });
+			assert.equal(body.reasoning_effort, "low");
+			assert.equal(body.stream_options?.include_usage, streaming || undefined);
+		}
+		assert.deepEqual([stats.calls, stats.metered, stats.cached, stats.input, stats.output], [2, 2, 13, 24, 6]);
+		stats.calls = 20;
+		assert.equal((await call(false)).status, 403);
+		assert.equal(bodies.length, 2);
+	} finally {
+		meter.close();
+	}
+});

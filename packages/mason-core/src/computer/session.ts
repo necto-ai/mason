@@ -146,7 +146,8 @@ export function createComputerSession({ run, cdp, visual, pageText }: ComputerOp
 					throw Error("Invalid or stale coordinates");
 				return cli(false, "--headed", "mouse-click", "--xy", `${x + dx},${y + dy}`);
 			}
-			const target = targets.get(ref);
+			// Some models copy just the digits of a displayed ref. Never resolve outside the current view.
+			const target = targets.get(/^\d+$/.test(ref) ? `#${ref}` : ref);
 			if (!target) throw Error("Unknown or expired reference");
 			const { web, id, role } = target;
 			await checkFocus();

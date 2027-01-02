@@ -324,6 +324,7 @@ function dataAnalysisTask(seed) {
 		try {
 			const report = parseJson(await readText(read, "report.json"));
 			if (!report || typeof report !== "object" || Array.isArray(report)) return false;
+			if (Object.keys(report).length !== Object.keys(expected).length) return false;
 			if (
 				!Number.isInteger(report.total_revenue_usd_cents) ||
 				report.total_revenue_usd_cents !== expected.total_revenue_usd_cents
@@ -508,11 +509,13 @@ ${fields({ password_min_length: 14, incident_report_minutes: 30 })}
 		try {
 			const answer = parseJson(await readText(read, "answer.json"));
 			if (!answer || typeof answer !== "object" || Array.isArray(answer)) return false;
+			if (Object.keys(answer).length !== Object.keys(expected).length + 1) return false;
 			for (const [key, value] of Object.entries(expected)) {
 				if (!Number.isInteger(answer[key]) || answer[key] !== value) return false;
 			}
 			const sources = answer.sources;
 			if (!sources || typeof sources !== "object" || Array.isArray(sources)) return false;
+			if (Object.keys(sources).length !== Object.keys(expectedSources).length) return false;
 			for (const [key, value] of Object.entries(expectedSources)) {
 				if (normRel(sources[key]) !== value) return false;
 			}

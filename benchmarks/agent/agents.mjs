@@ -69,10 +69,11 @@ export async function mason({ tools, call, prompt, instructions, next }, baseUrl
 }
 
 export async function hermes({ tools, call, prompt, instructions, next }, baseUrl, home, signal) {
+	if (!tools.length) throw Error("The Hermes benchmark requires a nonempty supplied toolset");
 	const child = spawn(process.env.HERMES_PYTHON ?? "python3", [`${import.meta.dirname}/hermes.py`], {
 		cwd: home,
 		signal,
-		env: { PATH: process.env.PATH, HOME: home, PYTHONPATH: process.env.HERMES_SOURCE ?? "" },
+		env: { PATH: process.env.PATH, HOME: home, TMPDIR: home, PYTHONPATH: process.env.HERMES_SOURCE ?? "" },
 		stdio: ["pipe", "pipe", "ignore"],
 	});
 	child.on("error", () => {});
