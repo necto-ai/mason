@@ -7,7 +7,7 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createComputerSession, createHelper, ToolResultEntry } from "../index.ts";
 
 const response = (data: unknown) => JSON.stringify({ ok: true, data });
-const windows = response([{ title: "Shop", is_focused: true, app_name: "chromium" }]);
+const windows = response([{ id: "web", title: "Shop", is_focused: true, app_name: "chromium" }]);
 const native = response({
 	tree: {
 		role: "window",
@@ -25,8 +25,9 @@ test("public helper offers only direct tools and follows Chromium into a native 
 	const answers = [
 		windows,
 		JSON.stringify({ success: true, data: { snapshot: "button Open [ref=e7]", refs: { e7: { role: "button" } } } }),
+		windows,
 		JSON.stringify({ success: true }),
-		response([{ title: "Support", is_focused: true, app_name: "gtk" }]),
+		response([{ id: "native", title: "Support", is_focused: true, app_name: "gtk" }]),
 		native,
 	];
 	const session = createComputerSession({
@@ -62,8 +63,8 @@ test("public helper offers only direct tools and follows Chromium into a native 
 		const results = JSON.stringify((await agent.entries()).filter(ToolResultEntry.is));
 		assert.match(results, /Invoice/);
 		assert.doesNotMatch(results, /private|Hidden/);
-		assert.deepEqual(requests[2], ["agent-browser", "--cdp", "9222", "--json", "click", "@e7"]);
-		assert.equal(requests[4][0], "agent-desktop");
+		assert.deepEqual(requests[3], ["agent-browser", "--cdp", "9222", "--json", "click", "@e7"]);
+		assert.equal(requests[5][0], "agent-desktop");
 	} finally {
 		await agent.close();
 		await rm(home, { recursive: true, force: true });
@@ -141,4 +142,24 @@ test("find reaches content outside the first bounded observation and serializes 
 	assert.ok(screen.length < 4500);
 	assert.match(screen, /truncated/);
 	assert.match(await actions(["find needle"]), /needle/);
+});
+
+test("do not target an unidentified window or reuse references from a rejected batch", async () => {
+	let identified = false;
+	const writes: string[][] = [];
+	const { actions } = createComputerSession({
+		async run(argv) {
+			if (argv.includes("list-windows")) return identified ? windows : response([{ is_focused: true }]);
+			if (argv.includes("snapshot")) return native;
+			writes.push([...argv]);
+			return response({});
+		},
+	});
+	assert.match(await actions([]), /No identifiable/);
+	assert.match(await actions(["click #1"]), /Stopped/);
+	identified = true;
+	assert.match(await actions(["observe"]), /#1 cell/);
+	assert.match(await actions(["x".repeat(1001)]), /Observe again/);
+	assert.match(await actions(["click #1"]), /Stopped/);
+	assert.deepEqual(writes, []);
 });

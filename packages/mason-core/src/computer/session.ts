@@ -66,8 +66,10 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 		if (busy) return "Wait for the previous call";
 		const lastFrame = frame;
 		frame = undefined;
-		if (!Array.isArray(batch) || batch.length > 4 || batch.some((a) => typeof a !== "string" || a.length > 1000))
-			return "Expected up to four short actions";
+		if (!Array.isArray(batch) || batch.length > 4 || batch.some((a) => typeof a !== "string" || a.length > 1000)) {
+			targets.clear();
+			return "Expected up to four short actions. Observe again.";
+		}
 
 		async function cli(web: boolean, ...args: string[]) {
 			signal?.throwIfAborted();
@@ -87,6 +89,7 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 				.map((w) => (w.is_focused ? "Focused: " : "Other: ") + redact(w.title))
 				.join(" | ")
 				.slice(0, 400);
+			if (!focused) return `${titles}\nNo identifiable focused window. Use focus TITLE or observe again.`;
 			const view =
 				cdp && active?.app_name === "chromium"
 					? browser(await cli(true, "snapshot"), register, filter)
@@ -133,7 +136,7 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 			const target = targets.get(ref);
 			if (!target) throw Error("Unknown or expired reference");
 			const { web, id, role } = target;
-			if (focused) await checkFocus();
+			await checkFocus();
 			if (op === "type" && words.length && !words[0].startsWith("-"))
 				return cli(web, web ? "fill" : "set-value", id, words.join(" "));
 			// AT-SPI's default cell action can activate the old selection in GTK.
@@ -144,7 +147,7 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 		busy = true;
 		try {
 			let failure = "";
-			if (filter) return await observe();
+			if (filter || (batch.length === 1 && batch[0] === "observe")) return await observe();
 			for (const [i, line] of batch.entries()) {
 				try {
 					if (batch.length > 1 && !line.startsWith("type ")) {
@@ -161,6 +164,7 @@ export function createComputerSession({ run, cdp, visual }: ComputerOptions) {
 			return failure + (await observe());
 		} catch {
 			targets.clear();
+			focused = undefined;
 			signal?.throwIfAborted();
 			return "Observation unavailable. Inspect again before acting. Delivery unknown.";
 		} finally {

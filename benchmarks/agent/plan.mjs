@@ -18,23 +18,23 @@ export function plan(suite, randomSeed = 312) {
 		return rows;
 	}
 	const api = suite === "services";
-	const matrix = suite === "desktop",
+	const full = suite === "desktop" || suite === "confirmation",
 		alternate = suite === "layouts",
 		shell = suite === "work";
-	if (!(matrix || alternate || api || shell || suite === "smoke"))
-		throw Error("Choose smoke, desktop, layouts, services or work");
+	if (!(full || alternate || api || shell || suite === "smoke"))
+		throw Error("Choose smoke, desktop, confirmation, layouts, services or work");
 	const rows = [];
-	for (const name of api ? services : shell ? work : matrix || alternate ? cases : ["lost", "picker"]) {
+	for (const name of api ? services : shell ? work : full || alternate ? cases : ["lost", "picker"]) {
 		const warmSeeds = shuffle([...seeds]).slice(0, 2);
-		for (const seed of api || shell || matrix ? seeds : [2]) {
-			for (const warm of alternate ? [false, true] : [matrix && warmSeeds.includes(seed)]) {
+		for (const seed of api || shell || full ? seeds : [2]) {
+			for (const warm of alternate ? [false, true] : [full && warmSeeds.includes(seed)]) {
 				for (const engine of engines) {
 					// The three-way ablation is on Mason. Compare the same hybrid tool directly against Hermes.
 					const arms = api
 						? ["api"]
 						: shell
 							? ["shell"]
-							: engine === "mason" && (matrix || alternate)
+							: engine === "mason" && (suite === "desktop" || alternate)
 								? ["bash", "desktop", "hybrid"]
 								: ["hybrid"];
 					for (const arm of arms) rows.push({ suite, randomSeed, name, seed, engine, arm, warm, alternate });

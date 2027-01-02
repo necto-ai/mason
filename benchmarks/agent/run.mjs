@@ -82,13 +82,19 @@ export async function trial(row) {
 
 const revision = "a34e26f9481f42ca6a55c7d1e6eb214fd734d508";
 const [suite, file] = process.argv.slice(2);
-if (!file) throw Error("Usage: node run.mjs smoke|desktop|layouts|services|work path.jsonl");
+if (!file) throw Error("Usage: node run.mjs smoke|desktop|confirmation|layouts|services|work path.jsonl");
 const jobs = Number(process.env.JOBS ?? 1);
 if (!Number.isInteger(jobs) || jobs < 1 || jobs > 8) throw Error("JOBS must be 1..8");
 const done = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(JSON.parse) : [];
 if (done.some((row) => row.suite !== suite || row.randomSeed !== done[0].randomSeed))
 	throw Error("Incompatible results");
-const rows = plan(suite, done[0]?.randomSeed ?? randomInt(2 ** 32));
+const seed =
+	process.env.SCHEDULE_SEED === undefined
+		? (done[0]?.randomSeed ?? randomInt(2 ** 32))
+		: Number(process.env.SCHEDULE_SEED);
+if (!Number.isInteger(seed) || seed < 0 || seed >= 2 ** 32 || (done.length && seed !== done[0].randomSeed))
+	throw Error("Expected a matching unsigned 32-bit schedule seed");
+const rows = plan(suite, seed);
 const key = ({ name, seed, engine, arm, warm }) => [name, seed, engine, arm, warm].join("/");
 const setupFailure = (r) => r.error === "fixture" && r.tools === 0 && r.calls === 0;
 const attempts = done.filter((r) => !setupFailure(r));

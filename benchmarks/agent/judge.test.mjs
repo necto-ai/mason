@@ -90,6 +90,12 @@ test("same shuffled fixtures, seeds and start mode for all four arms", () => {
 		assert.equal(new Set(group.map((r) => r.warm)).size, 1);
 	}
 	assert.equal(plan("layouts").length, 96);
+	const repeat = plan("confirmation", 123);
+	assert.equal(repeat.length, 120);
+	for (const r of repeat) {
+		assert.equal(r.arm, "hybrid");
+		assert.ok(rows.some((p) => p.name === r.name && p.seed === r.seed && p.engine === r.engine && p.warm === r.warm));
+	}
 	assert.equal(plan("work").length, 60);
 });
 
