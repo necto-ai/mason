@@ -167,7 +167,7 @@ test("do not target an unidentified window or reuse references from a rejected b
 	assert.match(await actions(["observe"]), /#1 cell/);
 	assert.match(await actions(["x".repeat(1001)]), /Observe again/);
 	assert.match(await actions(["click #1"]), /Stopped/);
-	assert.deepEqual(writes, []);
+	assert.equal(writes.length, 0);
 });
 
 test("failed reads distinguish uncertain writes, and redacted or offscreen descendants are not actionable", async () => {
@@ -227,12 +227,12 @@ test("a bounded page reader includes navigation at both ends and find recovers o
 	assert.match(screen, /Next " #29/);
 	assert.doesNotMatch(screen, /private|Item 21/);
 	await actions(["click #21"]);
-	assert.deepEqual(writes, []);
+	assert.equal(writes.length, 0);
 	const found = await actions(["find Item 21"]);
 	assert.match(found, /Item 21/);
 	assert.equal(reads, 2);
 	await actions(["click 29"]);
-	assert.deepEqual(writes, []);
+	assert.equal(writes.length, 0);
 	const link = (await actions(["find Next"])).match(/Next " #(\d+)/)![1];
 	await actions([`click ${link}`]);
 	assert.deepEqual(
